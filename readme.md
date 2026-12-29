@@ -328,15 +328,15 @@ encrypted.
 
 HotClip, CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
-WhatsApp inbound commands, incoming audio and voice calls are not integrated.
+WhatsApp inbound commands and voice calls are not integrated.
 OpenClaw can send approved WhatsApp texts to configured E.164 recipients or
 Telegram texts to configured chat/group IDs. Its own inbound policies are
 independent of JARVIS's Telegram command listener described below.
 
-### Agent controls and Telegram text commands
+### Agent controls and Telegram commands
 
 The **AGENT CONTROLS** tab enables or disables each built-in task profile, its
-completion voice and its receipt of Telegram text commands. Disabling a profile
+completion voice and its receipt of Telegram commands. Disabling a profile
 pauses queued work and rejects new tasks; work already running continues. Voice
 selection applies to completed tasks delivered by voice, not Telegram replies.
 Choose an already-installed Piper voice for local speech, optionally paired
@@ -352,10 +352,22 @@ authorize the user's ID with that group's ID. With group privacy mode, address
 commands to the bot, e.g. `/task@YourBot secretary plan my week`. Use `/status
 task_id` and `/result task_id` to retrieve a task from the same user and
 originating chat. Replies go privately to the sender, not to the group. Only
-explicit text commands received after the listener starts are processed; bots,
+explicit commands received after the listener starts are processed; bots,
 forwarded and anonymous messages are rejected. Commands run in the restricted
 background task engine, not as arbitrary desktop, messaging or financial
 operations. The listener is opt-in and its status appears in the panel.
+
+Optionally enable Telegram voice messages in **AGENT CONTROLS**. Attach the
+caption `/task secretary` (or another profile) to a voice message of at most
+60 seconds and 5 MiB. The bot downloads it over Telegram, transcribes it on
+the machine with the installed `base` faster-whisper model and sends a private
+preview. Confirm with the supplied `/confirm` command in the original chat
+within five minutes; only then is the task queued. The same authorized user
+and conversation are required, and the per-agent listening control applies.
+Transcription is not guaranteed accurate, so review the entire preview before
+confirming. The preview and confirmation are lost on restart. The model must
+already be installed: this feature does not download it. Processing one audio
+message delays processing other Telegram commands until it completes.
 
 Telegram receives messages, and the task's configured model provider may
 receive task text and recalled memory. The bot token is stored unencrypted in

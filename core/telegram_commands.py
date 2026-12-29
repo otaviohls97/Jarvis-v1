@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -50,6 +51,8 @@ class TelegramListener:
         self.status = "stopped"
         self.since = 0
         self.username = ""
+        self._pending_voice = {}
+        self._voice_transcriber = None
 
     def log(self, message):
         if self.player:
@@ -133,6 +136,11 @@ class TelegramListener:
                 or (user_id, chat_id) not in currently_allowed
                 or type(msg.get("date")) is not int or msg["date"] < self.since):
             return
+        voice = msg.get("voice")
+        if isinstance(voice, dict):
+            if current.get("voice_enabled") is True:
+                self._process_voice(msg, voice, user_id, chat_id)
+            return
         text = msg.get("text")
         if not isinstance(text, str) or len(text) > 4000:
             return
@@ -144,6 +152,18 @@ class TelegramListener:
             command, mentioned = command.split("@", 1)
             if not self.username or mentioned != self.username:
                 return
+        if command == "/confirm" and len(pieces) == 2:
+            pending = self._pending_voice.pop((user_id, chat_id), None)
+            if (not pending or time.monotonic() > pending[0]
+                    or not re.fullmatch(r"[0-9a-f]{16}", pieces[1])
+                    or not secrets.compare_digest(pieces[1], pending[1])):
+                self._send_private(user_id, "Confirmação inválida ou expirada.")
+                return
+            if current.get("voice_enabled") is not True:
+                self._send_private(user_id, "Comandos por áudio estão desativados.")
+                return
+            self._process({"message": {**msg, "text": pending[2]}})
+            return
         if command == "/task" and len(pieces) == 3:
             name, task = pieces[1].lower(), pieces[2].strip()
             if not task:
@@ -176,6 +196,58 @@ class TelegramListener:
                 self._send_private(user_id, f"{tid}\n{str(task.get('result') or '')[:3700]}")
             else:
                 self._send_private(user_id, f"{tid}: {task.get('status', 'unknown')}")
+
+    def _process_voice(self, msg, voice, user_id, chat_id):
+        from core.telegram_voice import MAX_BYTES, MAX_SECONDS, LocalVoiceTranscriber, download
+        caption = msg.get("caption")
+        parts = caption.strip().split() if isinstance(caption, str) else []
+        if len(parts) != 2 or parts[0].lower() not in ("/task", f"/task@{self.username}"):
+            self._send_private(user_id, "Envie o áudio com a legenda /task agente.")
+            return
+        agent = parts[1].lower()
+        from core.agent_controls import settings
+        if agent not in self.engine.agents():
+            self._send_private(user_id, "Agente desconhecido.")
+            return
+        if not settings(agent)["hearing"]:
+            self._send_private(user_id, "A escuta de comandos Telegram desse agente está desativada.")
+            return
+        file_id, size, duration = voice.get("file_id"), voice.get("file_size"), voice.get("duration")
+        if (not isinstance(file_id, str) or not file_id or len(file_id) > 512
+                or type(size) is not int or not 0 < size <= MAX_BYTES
+                or type(duration) is not int or not 0 < duration <= MAX_SECONDS):
+            self._send_private(user_id, "Áudio inválido ou acima do limite de 60 segundos e 5 MiB.")
+            return
+        try:
+            info = self._api("getFile", {"file_id": file_id})
+            if not isinstance(info, dict):
+                raise ValueError("invalid file information")
+            data = download(self.token, info.get("file_path"))
+            if self._voice_transcriber is None:
+                self._voice_transcriber = LocalVoiceTranscriber()
+            text = self._voice_transcriber.transcribe(data)
+            if not text or len(text) > 3000:
+                raise ValueError("empty or excessively long transcription")
+        except Exception as exc:
+            self.log(f"ERR: Telegram voice transcription failed — {type(exc).__name__}")
+            self._send_private(user_id, "Não foi possível transcrever o áudio localmente. "
+                               "Verifique o Whisper base e as dependências instaladas.")
+            return
+        if self.stop_event.is_set():
+            return
+        current = load_api_keys().get("telegram_commands") or {}
+        try:
+            token, allowed = parse_config(current)
+        except ValueError:
+            return
+        if (current.get("enabled") is not True or current.get("voice_enabled") is not True
+                or token != self.token or (user_id, chat_id) not in allowed):
+            return
+        code = secrets.token_hex(8)
+        self._pending_voice[(user_id, chat_id)] = (
+            time.monotonic() + 300, code, f"/task {agent} {text}")
+        self._send_private(user_id, f"Transcrição para {agent}:\n{text}\n\n"
+                           f"Confirme na conversa de origem em até 5 minutos: /confirm {code}")
 
     def run(self):
         self.since = int(time.time())

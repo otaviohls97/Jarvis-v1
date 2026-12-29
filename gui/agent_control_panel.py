@@ -50,7 +50,7 @@ class AgentControlPanel(QWidget):
         apply_agent.clicked.connect(self._save_agent)
         layout.addWidget(apply_agent)
         label = QLabel("Disabling an agent pauses queued work and rejects new tasks; "
-                       "running work continues. Hearing controls Telegram text commands only. "
+                       "running work continues. Hearing controls Telegram commands only. "
                        "Choose an installed Piper voice, and optionally a Gemini voice with Piper "
                        "fallback. Gemini sends the spoken text externally. Voices are not downloaded here.")
         label.setWordWrap(True)
@@ -62,6 +62,9 @@ class AgentControlPanel(QWidget):
         config = load_api_keys().get("telegram_commands") or {}
         if not isinstance(config, dict):
             config = {}
+        self._voice_commands = QCheckBox("Allow Telegram voice messages (local Whisper, confirmation required)")
+        self._voice_commands.setChecked(config.get("voice_enabled") is True)
+        layout.addWidget(self._voice_commands)
         form = QFormLayout()
         self._token = QLineEdit(str(config.get("bot_token") or ""))
         self._token.setEchoMode(QLineEdit.EchoMode.Password)
@@ -79,6 +82,7 @@ class AgentControlPanel(QWidget):
         layout.addWidget(self._pairs)
         info = QLabel("Exact numeric user ID and chat ID are both required. "
                       "Commands: /task agent text, /status task_id, /result task_id. "
+                      "Voice: attach caption /task agent, then confirm the transcript. "
                       "Replies are private to the sender; start the bot privately first. "
                       "Telegram receives these messages; the task model may use external providers. "
                       "The bot token is stored unencrypted in config/api_keys.json.")
@@ -140,13 +144,14 @@ class AgentControlPanel(QWidget):
                 return
             pairs.append({"user_id": parts[0].strip(), "chat_id": parts[1].strip()})
         config = {"bot_token": self._token.text().strip(),
-                  "authorized_pairs": pairs, "enabled": True}
+                  "authorized_pairs": pairs, "enabled": True,
+                  "voice_enabled": self._voice_commands.isChecked()}
         try:
             telegram_commands.parse_config(config)
             update_config(telegram_commands=config)
             from core.tasks import desktop
             telegram_commands.start(desktop.ensure())
-            self._notice.setText("Connecting. Only newly received text commands will be processed.")
+            self._notice.setText("Connecting. Only newly received commands will be processed.")
         except (OSError, ValueError, TypeError) as exc:
             self._notice.setText(f"Could not start listener: {exc}")
 

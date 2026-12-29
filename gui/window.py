@@ -3123,7 +3123,7 @@ class MainWindow(QMainWindow):
                 "connectors and require separate installation. Telegram text commands "
                 "can be enabled with authorized sender/chat pairs in AGENT CONTROLS.\n\n"
                 "Not yet integrated: HotClip, CrewAI, LangGraph, MeowCaller and "
-                "PyTgCalls; WhatsApp inbound commands, audio messages and calls."
+                "PyTgCalls; WhatsApp inbound commands and calls."
             )
             self._content_sig.emit("AGENTS & INTEGRATIONS", body)
 

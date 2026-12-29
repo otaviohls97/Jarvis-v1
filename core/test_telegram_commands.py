@@ -131,6 +131,55 @@ class TelegramCommandsTests(unittest.TestCase):
                 TelegramListener._api(self.listener, "getMe", {})
         self.assertNotIn(TOKEN, str(raised.exception))
 
+    def test_voice_requires_authorized_confirmation_before_task(self):
+        self.engine.agents.return_value = {"secretary": object()}
+        voice = {"voice": {"file_id": "file1", "file_size": 1024, "duration": 3},
+                 "caption": "/task secretary"}
+        update = message(**voice)
+        del update["message"]["text"]
+        config = {**CONFIG, "voice_enabled": True}
+        self.listener._api = Mock(return_value={"file_path": "voice/file_1.oga"})
+        with patch("core.telegram_voice.download", return_value=b"audio"), \
+             patch("core.telegram_voice.LocalVoiceTranscriber") as transcriber:
+            transcriber.return_value.transcribe.return_value = "Plan my week"
+            self.process(update, config)
+            self.engine.start.assert_not_called()
+            code = self.listener._pending_voice[(123, -456)][1]
+            self.assertIn("Plan my week", self.listener._send_private.call_args.args[1])
+            self.process(message(f"/confirm {code}", user=124), config)
+            self.engine.start.assert_not_called()
+            self.process(message(f"/confirm {code}"), config)
+            self.engine.start.assert_called_once()
+            self.assertEqual(self.engine.start.call_args.args, ("Plan my week",))
+            self.process(message(f"/confirm {code}"), config)
+            self.engine.start.assert_called_once()
+
+    def test_voice_disabled_or_revoked_does_not_run_task(self):
+        self.engine.agents.return_value = {"secretary": object()}
+        update = message(voice={"file_id": "file1", "file_size": 1, "duration": 1},
+                         caption="/task secretary")
+        del update["message"]["text"]
+        with patch("core.telegram_voice.download") as download:
+            self.process(update)
+            download.assert_not_called()
+        self.listener._pending_voice[(123, -456)] = (float("inf"), "1234567890abcdef",
+                                                       "/task secretary Plan")
+        self.process(message("/confirm 1234567890abcdef"), CONFIG)
+        self.engine.start.assert_not_called()
+
+    def test_voice_rejects_oversized_and_bad_confirmation(self):
+        self.engine.agents.return_value = {"secretary": object()}
+        update = message(voice={"file_id": "file1", "file_size": 1, "duration": 61},
+                         caption="/task secretary")
+        del update["message"]["text"]
+        with patch("core.telegram_voice.download") as download:
+            self.process(update, {**CONFIG, "voice_enabled": True})
+            download.assert_not_called()
+        self.listener._pending_voice[(123, -456)] = (float("inf"), "1234567890abcdef",
+                                                       "/task secretary Plan")
+        self.process(message("/confirm não"), {**CONFIG, "voice_enabled": True})
+        self.engine.start.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
