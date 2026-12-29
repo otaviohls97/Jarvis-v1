@@ -300,9 +300,18 @@ information to a cloud provider. Web-enabled profiles do not get memory access.
 
 ### Local n8n webhooks
 
-JARVIS can request configured n8n production webhooks. Install and start n8n
-separately, create and activate a workflow with a POST Webhook trigger, and
-configure its production path using the configuration manager:
+On Windows, `python setup.py` attempts to download and start the pinned n8n
+container. Docker Desktop with WSL 2 must already be installed and running;
+its installation or licensing may require separate user action. The service
+uses Docker Desktop's local Linux-engine named pipe, not a remote Docker context.
+Setup reports
+any failure. JARVIS starts its existing container on subsequent launches.
+The n8n data and encryption key persist in the `jarvis_n8n_data` Docker volume;
+do not delete that volume if you need your workflows and credentials.
+
+Open `http://127.0.0.1:5678` and complete n8n's initial setup. Create and
+activate a workflow with a POST Webhook trigger, and configure its production
+path using the configuration manager:
 
 ```python
 from memory.config_manager import update_config
@@ -325,9 +334,10 @@ webhook response does not establish that the workflow finished. On a timeout,
 check n8n's execution history before retrying. Payloads are limited to 400
 characters so they can be reviewed in the confirmation banner.
 
-This is not installation or startup of n8n, nor integration with any other
-external project. n8n must be secured separately, particularly its editor and
-webhooks. Do not expose it to untrusted networks.
+Other platforms require n8n to be installed separately. This does not install
+or integrate the other requested external projects. n8n must be secured
+separately, particularly its editor and webhooks. Do not expose it to untrusted
+networks.
 
 **What a background agent may never do**, enforced in code rather than asked for in a prompt:
 

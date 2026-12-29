@@ -5,6 +5,7 @@ Installs the Python dependencies for THIS operating system only: the OS-specific
 packages in requirements.txt carry `sys_platform` markers, so a macOS or Linux
 user never pulls Windows-only libraries (and vice-versa). Then it fetches the
 local Whisper base model and Playwright browsers needed for web automation.
+On Windows it also attempts to provision n8n using an existing Docker Desktop.
 
 Two things it deliberately does NOT install:
   * the optional local wake word ("Hey Jarvis") — one-click, opt-in, from
@@ -86,6 +87,18 @@ def _install_whisper_model() -> bool:
         return False
 
 
+def _install_n8n() -> bool:
+    from core import n8n_service
+    try:
+        print("\n▶ Installing and starting the local n8n service…")
+        print(f"   {n8n_service.start(install=True)}")
+        return True
+    except n8n_service.ServiceError as exc:
+        print(f"\n⚠️  n8n is not ready: {exc}")
+        print("    Install/start Docker Desktop with WSL 2, then rerun setup.py.")
+        return False
+
+
 def main() -> None:
     print(f"⚙  MARK LIV setup — detected OS: {OS or 'unknown'}, "
           f"Python {sys.version_info[0]}.{sys.version_info[1]}")
@@ -114,7 +127,9 @@ def main() -> None:
     _check_assets()
 
     # ── OS-specific post-install notes ────────────────────────────────────────
+    n8n_ready = None
     if OS == "Windows":
+        n8n_ready = _install_n8n()
         try:
             import win32com.client  # noqa: F401
         except ImportError:
@@ -141,10 +156,12 @@ def main() -> None:
             "    For Safari automation only: python -m playwright install webkit"
         )
 
-    if whisper_ready:
-        print("\n✅ Setup complete!")
+    if whisper_ready and n8n_ready is not False:
+        print("\n✅ JARVIS base setup complete!")
     else:
-        print("\n⚠️ Setup completed without the Whisper model. Retry the command above.")
+        print("\n⚠️ Setup completed with missing components. See the messages above.")
+    if OS == "Windows":
+        print("   Other requested agent platforms and WhatsApp integration are not installed yet.")
     print("   1) Launch it:  python main.py")
     print("   2) Paste your free Gemini API key when the setup screen appears.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")

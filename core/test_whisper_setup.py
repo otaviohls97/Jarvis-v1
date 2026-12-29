@@ -23,6 +23,17 @@ class WhisperSetupTests(unittest.TestCase):
         self.assertIn("not ready", output.getvalue())
         self.assertIn("Retry", output.getvalue())
 
+    def test_windows_setup_reports_n8n_failure_and_other_pending_integrations(self):
+        with patch.object(setup, "OS", "Windows"), \
+             patch.object(setup, "_check_python"), patch.object(setup, "_run"), \
+             patch.object(setup, "_install_whisper_model", return_value=True), \
+             patch.object(setup, "_check_assets"), \
+             patch.object(setup, "_install_n8n", return_value=False), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            setup.main()
+        self.assertIn("missing components", output.getvalue())
+        self.assertIn("WhatsApp integration are not installed yet", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

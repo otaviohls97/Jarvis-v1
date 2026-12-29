@@ -730,6 +730,16 @@ class JarvisLive:
         except Exception as e:
             print(f"[Tasks] background tasks unavailable: {e}")
 
+        if _platform.system() == "Windows":
+            def start_n8n():
+                from core import n8n_service
+                try:
+                    state = n8n_service.start()
+                    self.ui.write_log(f"SYS: n8n — {state}")
+                except n8n_service.ServiceError as exc:
+                    self.ui.write_log(f"ERR: n8n unavailable — {exc}")
+            threading.Thread(target=start_n8n, name="n8n-start", daemon=True).start()
+
         # Routines (core/routines): the opening briefing, the check-in, the news
         # watch and every scheduled thing the user sets up. If they cannot load,
         # _routines stays None and the fixed schedules they replaced run instead.

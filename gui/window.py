@@ -1683,6 +1683,7 @@ class MainWindow(QMainWindow):
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
+        _btn("◈  AGENTS && INTEGRATIONS", self._open_integrations)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
         _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
         _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
@@ -3082,6 +3083,25 @@ class MainWindow(QMainWindow):
             self.on_audio_device_change()
 
     # ── Memory panel ─────────────────────────────────────────────────────────
+
+    def _open_integrations(self):
+        self._show_content("AGENTS & INTEGRATIONS", "Checking n8n status…")
+
+        def work():
+            from core import n8n_service
+            state = n8n_service.status()
+            body = (
+                f"n8n: {state}\n"
+                "Local webhooks require configuration and on-screen approval.\n\n"
+                "Built-in background roles: secretary, sales, market, marketing, "
+                "media and supervisor. Progress is shown in TASKS.\n\n"
+                "Not yet integrated: Chatwoot, OpenClaw, TradingAgents, GPT Researcher, "
+                "Postiz, MoneyPrinterTurbo, HotClip, CrewAI, LangGraph, MeowCaller "
+                "and PyTgCalls. WhatsApp and Telegram group integration is not ready."
+            )
+            self._content_sig.emit("AGENTS & INTEGRATIONS", body)
+
+        threading.Thread(target=work, name="integration-status", daemon=True).start()
 
     def _open_memory_panel(self):
         ov = MemoryOverlay(parent=self.centralWidget())
