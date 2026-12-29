@@ -334,7 +334,19 @@ It does not generate cuts, install HotClip, publish videos or enforce its
 network settings; inspect those settings before use. Node.js, HotClip and its
 media tools must be available locally. HotClip is AGPL-3.0-licensed.
 
-CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
+The **LangGraph Team** entry in **LOCAL AGENTS** coordinates one to four enabled
+JARVIS profiles on the same task and then starts the supervisor to synthesize
+their reports. Individual tasks use the normal task engine and appear in TASKS.
+The graph runs in-process, with LangSmith tracing disabled, and is not resumed
+after an application restart; already-created background tasks remain saved.
+Each stage waits up to 30 minutes. If a specialist fails or its wait expires,
+the supervisor is not started; tasks already started continue. If the supervisor
+fails or times out, no final report is announced. The graph itself performs no
+model calls, but the configured task models, web tools and shared-memory
+profiles retain their existing privacy behavior and may send data externally.
+LangGraph is installed by the normal Python setup.
+
+CrewAI, MeowCaller, and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
 WhatsApp inbound commands and voice calls are not integrated.
 OpenClaw can send approved WhatsApp texts to configured E.164 recipients or
