@@ -322,6 +322,10 @@ script and local video material with voice, subtitles, and music disabled, but
 its own provider configuration must still be checked. These services are not
 installed by `setup.py`.
 
+The local API URLs, optional API keys, and TradingAgents model override are
+stored in `config/api_keys.json`. Keep that file private; secrets in it are not
+encrypted.
+
 HotClip, CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
 WhatsApp/Telegram inbound groups, per-account authorization, and voice calls
