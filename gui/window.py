@@ -3093,10 +3093,14 @@ class MainWindow(QMainWindow):
             body = (
                 f"n8n: {state}\n"
                 "Local webhooks require configuration and on-screen approval.\n\n"
+                "Chatwoot and Postiz: API connections available; install and configure "
+                "each service separately. Outbound requests need on-screen approval.\n\n"
+                "OpenClaw: outbound WhatsApp text to configured recipients only; "
+                "install, pair and configure separately. Approval required.\n\n"
                 "Built-in background roles: secretary, sales, market, marketing, "
                 "media and supervisor. Progress is shown in TASKS.\n\n"
-                "Not yet integrated: Chatwoot, OpenClaw, TradingAgents, GPT Researcher, "
-                "Postiz, MoneyPrinterTurbo, HotClip, CrewAI, LangGraph, MeowCaller "
+                "Not yet integrated: TradingAgents, GPT Researcher, "
+                "MoneyPrinterTurbo, HotClip, CrewAI, LangGraph, MeowCaller "
                 "and PyTgCalls. WhatsApp and Telegram group integration is not ready."
             )
             self._content_sig.emit("AGENTS & INTEGRATIONS", body)

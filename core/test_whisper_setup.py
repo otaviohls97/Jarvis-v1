@@ -32,7 +32,7 @@ class WhisperSetupTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()) as output:
             setup.main()
         self.assertIn("missing components", output.getvalue())
-        self.assertIn("WhatsApp are not integrated yet", output.getvalue())
+        self.assertIn("WhatsApp groups and voice are not integrated", output.getvalue())
 
 
 if __name__ == "__main__":

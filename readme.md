@@ -334,10 +334,68 @@ webhook response does not establish that the workflow finished. On a timeout,
 check n8n's execution history before retrying. Payloads are limited to 400
 characters so they can be reviewed in the confirmation banner.
 
-Other platforms require n8n to be installed separately. This does not install
-or integrate the other requested external projects. n8n must be secured
+Other platforms require n8n to be installed separately. n8n must be secured
 separately, particularly its editor and webhooks. Do not expose it to untrusted
 networks.
+
+### Local Chatwoot and Postiz APIs
+
+JARVIS can list Chatwoot conversations, read messages and request replies; it
+can also list Postiz channels and posts and submit a complete Postiz post payload.
+Install and start both services separately, then configure the local API keys:
+
+```python
+from memory.config_manager import update_config
+
+update_config(
+    chatwoot={"base_url": "http://127.0.0.1:3000",
+              "account_id": 1, "api_key": "YOUR_CHATWOOT_API_KEY"},
+    postiz={"base_url": "http://127.0.0.1:5000", "api_key": "YOUR_POSTIZ_API_KEY"},
+)
+```
+
+Replace the example IDs, ports and keys with your own. Keep the configuration
+file private. Only loopback addresses are allowed, and proxy settings and
+redirects are disabled. The API responses are treated as untrusted content, but
+may still be sent to the configured language model provider, including a cloud
+provider. Replies and Postiz submissions require on-screen approval; a response
+from the service does not verify delivery or publication. Check the service
+before retrying a failed or timed-out request.
+
+These are API adapters, not installation or complete agent integrations.
+They do not provide WhatsApp/Telegram group authorization, voice or calling.
+Platform accounts, API credentials and provider-specific Postiz settings are
+still required.
+
+### OpenClaw WhatsApp text
+
+JARVIS can request an outbound WhatsApp text to an explicitly configured E.164
+recipient via a local OpenClaw gateway. Install OpenClaw and its WhatsApp
+channel separately, pair the dedicated number by QR code and configure the
+gateway token and recipient aliases locally:
+
+```python
+from memory.config_manager import update_config
+
+update_config(openclaw={
+    "base_url": "http://127.0.0.1:18789",
+    "api_key": "YOUR_OPENCLAW_GATEWAY_TOKEN",
+    "recipients": {"owner": "+15551234567"},
+})
+```
+
+Replace the example token and phone number. The token grants full gateway owner
+access; keep the config file private and the gateway bound to loopback. The
+gateway's `message` tool must be enabled by its own policy. Every message
+requires on-screen approval. A gateway response does not establish delivery.
+Messages may be queued when WhatsApp is disconnected; check before retrying.
+OpenClaw can independently receive messages and use its own tools; this adapter
+does not enforce its inbound sender or group policies and cannot approve
+financial transactions there. Restrict its inbound channels and tools before
+pairing, and do not enable financial operations through OpenClaw.
+This adapter does not install OpenClaw, receive messages, support group
+authorization, voice or calls. WhatsApp Web is unofficial and may carry
+account restrictions. Other requested projects remain unintegrated.
 
 **What a background agent may never do**, enforced in code rather than asked for in a prompt:
 
