@@ -286,8 +286,17 @@ in the content panel, and written to `reports/` as Markdown.
 | **You stay in charge** | *"how is it going"*, *"that's enough, write it up"*, *"stop it"*, *"also look at prices in euros"* |
 
 Agents are **Markdown files** in `agents/`. The frontmatter says which tools the
-agent may use and how long it may run; the body is its instructions. `general.md`
-and `researcher.md` ship; a third is one more file.
+agent may use and how long it may run; the body is its instructions. In addition
+to `general` and `researcher`, the built-in profiles include `secretary`, `sales`,
+`market`, `marketing`, `media` and `supervisor`. JARVIS can delegate background
+work to them; the TASKS panel shows its progress. They prepare plans, research
+and drafts, but cannot independently contact customers, publish, edit media or
+operate a calendar. They do not integrate external agent platforms.
+
+The secretary, sales and supervisor profiles can consult the existing shared
+memory; profiles do not yet have separate memories. Model requests use the
+configured provider and fallback ladder, which can send task text and recalled
+information to a cloud provider. Web-enabled profiles do not get memory access.
 
 **What a background agent may never do**, enforced in code rather than asked for in a prompt:
 

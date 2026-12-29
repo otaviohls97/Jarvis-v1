@@ -128,7 +128,11 @@ TOOL = {
         "an email, a short summary: just write it. "
         "start = hand the task to an agent — agent 'researcher' for research (it plans, reads "
         "sources in full, checks every quote against the page and writes a cited report), "
-        "'general' for other work; task = the whole request, self-contained, in the user's words; "
+        "'secretary' for schedules and organisation, 'sales' for customer-service and sales "
+        "drafts, 'market' for market research, 'marketing' for campaigns, 'media' for media "
+        "plans, 'supervisor' for project review, and 'general' for other work. These are "
+        "background profiles, not external services, and cannot send messages or publish. "
+        "task = the whole request, self-contained, in the user's words; "
         "minutes = the time budget when the user gives one ('research this for 10 minutes' -> 10); "
         "without one, 10 for research, more (20-40) when the user asks for something thorough or "
         "in depth; at = start later, "
@@ -148,7 +152,7 @@ TOOL = {
             "action": {"type": "STRING",
                        "enum": ["start", "list", "status", "result", "finish", "cancel", "steer", "agents"]},
             "task": {"type": "STRING", "description": "for start: the whole task, self-contained"},
-            "agent": {"type": "STRING", "description": "for start: researcher | general"},
+            "agent": {"type": "STRING", "description": "for start: researcher | general | secretary | sales | market | marketing | media | supervisor"},
             "minutes": {"type": "INTEGER", "description": "for start: time budget in minutes"},
             "at": {"type": "STRING", "description": "for start: when to begin, local time"},
             "deliver": {"type": "STRING", "enum": ["voice", "panel", "silent"],

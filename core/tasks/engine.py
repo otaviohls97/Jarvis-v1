@@ -199,8 +199,10 @@ class TaskEngine:
         if not text:
             raise ValueError("the task is empty")
         profiles = self.agents()
-        prof = profiles.get(str(agent or "").lower()) or profiles.get("general") \
-            or next(iter(profiles.values()))
+        name = str(agent or "general").strip().lower()
+        prof = profiles.get(name)
+        if prof is None:
+            raise ValueError(f"unknown agent: {name}")
         now = self._clock()
         minutes = max(1, min(720, int(minutes or prof.minutes)))
         rounds = max(1, min(400, int(rounds or prof.rounds)))
