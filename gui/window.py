@@ -3115,13 +3115,15 @@ class MainWindow(QMainWindow):
                 "Local webhooks require configuration and on-screen approval.\n\n"
                 "Chatwoot and Postiz: API connections available; install and configure "
                 "each service separately. Outbound requests need on-screen approval.\n\n"
-                "OpenClaw: outbound WhatsApp text to configured recipients only; "
+                "OpenClaw: outbound WhatsApp and Telegram text to configured recipients; "
                 "install, pair and configure separately. Approval required.\n\n"
                 "Built-in background roles: secretary, sales, market, marketing, "
                 "media and supervisor. Progress is shown in TASKS.\n\n"
-                "Not yet integrated: TradingAgents, GPT Researcher, "
-                "MoneyPrinterTurbo, HotClip, CrewAI, LangGraph, MeowCaller "
-                "and PyTgCalls. WhatsApp and Telegram group integration is not ready."
+                "TradingAgents, GPT Researcher and MoneyPrinterTurbo have limited "
+                "connectors and require separate installation. Telegram text commands "
+                "can be enabled with authorized sender/chat pairs in AGENT CONTROLS.\n\n"
+                "Not yet integrated: HotClip, CrewAI, LangGraph, MeowCaller and "
+                "PyTgCalls; WhatsApp inbound commands, audio messages and calls."
             )
             self._content_sig.emit("AGENTS & INTEGRATIONS", body)
 

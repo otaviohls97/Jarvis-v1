@@ -203,6 +203,9 @@ class TaskEngine:
         prof = profiles.get(name)
         if prof is None:
             raise ValueError(f"unknown agent: {name}")
+        from core.agent_controls import settings as agent_settings
+        if not agent_settings(name)["enabled"]:
+            raise ValueError(f"agent is disabled: {name}")
         now = self._clock()
         minutes = max(1, min(720, int(minutes or prof.minutes)))
         rounds = max(1, min(400, int(rounds or prof.rounds)))
@@ -278,6 +281,9 @@ class TaskEngine:
                 if len(self._workers) >= self.max_parallel:
                     return
                 if t["status"] not in ("queued", "scheduled", "waiting_quota") or t["id"] in self._workers:
+                    continue
+                from core.agent_controls import settings as agent_settings
+                if not agent_settings(t.get("agent", ""))["enabled"]:
                     continue
                 if now < float(t.get("not_before") or 0) or now < float(t.get("quota_until") or 0):
                     continue

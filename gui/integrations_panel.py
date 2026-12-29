@@ -65,6 +65,9 @@ class IntegrationsOverlay(QWidget):
         from gui.local_agents_panel import LocalAgentsPanel
         self._local_agents = LocalAgentsPanel(self)
         self._tabs.addTab(self._local_agents, "LOCAL AGENTS")
+        from gui.agent_control_panel import AgentControlPanel
+        self._agent_controls = AgentControlPanel(self)
+        self._tabs.addTab(self._agent_controls, "AGENT CONTROLS")
 
         row = QHBoxLayout()
         self._service = QComboBox()
@@ -95,7 +98,7 @@ class IntegrationsOverlay(QWidget):
         self._select()
 
     def _tab_changed(self, index):
-        if index == 1:
+        if index != 0:
             for view in self._views.values():
                 view.stop()
                 view.setUrl(QUrl("about:blank"))

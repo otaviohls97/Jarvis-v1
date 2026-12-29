@@ -1,0 +1,136 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from core.telegram_commands import TelegramListener, parse_config
+
+TOKEN = "123456:" + "a" * 25
+CONFIG = {
+    "enabled": True,
+    "bot_token": TOKEN,
+    "authorized_pairs": [{"user_id": "123", "chat_id": "-456"}],
+}
+
+
+def message(text="/task secretary Plan my week", user=123, chat=-456, date=101, **fields):
+    return {"message": {"from": {"id": user, "is_bot": False},
+                        "chat": {"id": chat}, "date": date, "text": text, **fields}}
+
+
+class TelegramCommandsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.engine = Mock()
+        self.engine.start.return_value = {"id": "t0101abcdef"}
+        self.listener = TelegramListener(TOKEN, {(123, -456)}, self.engine, None,
+                                         Path(self.tmp.name) / "cursor.sqlite3")
+        self.listener.since = 100
+        self.listener.username = "jarvistestbot"
+        self.listener._send_private = Mock()
+
+    def process(self, update, config=CONFIG, agent_cfg=None):
+        with patch("core.telegram_commands.load_api_keys", return_value={"telegram_commands": config}), \
+             patch("core.agent_controls.load_api_keys", return_value=agent_cfg or {}):
+            self.listener._process(update)
+
+    def test_requires_exact_sender_chat_fresh_message_and_no_forwards(self):
+        for update in (message(user=999), message(chat=-457), message(date=99),
+                       message(forward_origin={"type": "user"}),
+                       message(sender_chat={"id": -456}),
+                       {"message": {"from": {"id": 123, "is_bot": True},
+                                    "chat": {"id": -456}, "date": 101,
+                                    "text": "/task secretary Hello"}}):
+            self.process(update)
+        self.engine.start.assert_not_called()
+        self.listener._send_private.assert_not_called()
+
+    def test_authorized_task_is_queued_only_to_restricted_engine(self):
+        self.process(message("/task@jarvistestbot secretary Plan my week"))
+        args, kwargs = self.engine.start.call_args
+        self.assertEqual(args, ("Plan my week",))
+        self.assertEqual(kwargs["agent"], "secretary")
+        self.assertEqual(kwargs["origin"], "telegram")
+        self.assertEqual(kwargs["extra"], {"telegram_user_id": 123, "telegram_chat_id": -456})
+        self.assertEqual(self.listener._send_private.call_args.args[0], 123)
+        self.process(message("/task@anotherbot secretary Ignore"))
+        self.engine.start.assert_called_once()
+
+    def test_revocation_and_agent_hearing_disable_are_enforced(self):
+        self.process(message(), {**CONFIG, "enabled": False})
+        self.process(message(), {**CONFIG, "authorized_pairs": [{"user_id": "123", "chat_id": "123"}]})
+        self.process(message(), agent_cfg={"agent_controls": {"secretary": {"hearing": False}}})
+        self.engine.start.assert_not_called()
+        self.assertIn("desativada", self.listener._send_private.call_args.args[1])
+
+    def test_result_belongs_to_exact_user_and_origin_chat(self):
+        self.engine.get.return_value = {
+            "origin": "telegram", "telegram_user_id": 123, "telegram_chat_id": -456,
+            "status": "done", "result": "A finished report"}
+        self.process(message("/result t0101abcdef"))
+        self.assertIn("A finished report", self.listener._send_private.call_args.args[1])
+        self.engine.get.return_value["telegram_user_id"] = 124
+        self.process(message("/result t0101abcdef"))
+        self.assertNotIn("A finished report", self.listener._send_private.call_args.args[1])
+
+    def test_update_cursor_is_persistent_and_prevents_replay(self):
+        self.listener._api = Mock(return_value={"id": 42, "username": "jarvistestbot"})
+        bot_id, offset = self.listener._init_cursor()
+        self.assertEqual(offset, 0)
+        self.assertTrue(self.listener._claim(bot_id, 10))
+        self.assertFalse(self.listener._claim(bot_id, 10))
+        self.assertFalse(self.listener._claim(bot_id, 9))
+        self.assertEqual(self.listener._init_cursor()[1], 11)
+
+    def test_invalid_configuration_fails_closed(self):
+        for config in ({}, {**CONFIG, "bot_token": "bad"},
+                       {**CONFIG, "authorized_pairs": []},
+                       {**CONFIG, "authorized_pairs": [{"user_id": "0", "chat_id": "-456"}]}):
+            with self.subTest(config=config), self.assertRaises(ValueError):
+                parse_config(config)
+
+    def test_polling_processes_update_once_and_stops(self):
+        update = {"update_id": 10, **message(date=4102444800)}
+        calls = []
+
+        def api(method, payload):
+            calls.append(method)
+            if method == "getMe":
+                return {"id": 42, "username": "jarvistestbot"}
+            if method == "getUpdates" and calls.count("getUpdates") == 1:
+                return [update, update]
+            self.listener.stop_event.set()
+            return []
+
+        self.listener._api = api
+        with patch("core.telegram_commands.load_api_keys", return_value={"telegram_commands": CONFIG}), \
+             patch("core.agent_controls.load_api_keys", return_value={}):
+            self.listener.run()
+        self.engine.start.assert_called_once()
+        self.assertEqual(self.listener.status, "stopped")
+        self.assertEqual(self.listener._init_cursor()[1], 11)
+
+    def test_conflicting_polling_consumer_stops(self):
+        def api(method, payload):
+            if method == "getMe":
+                return {"id": 42, "username": "jarvistestbot"}
+            raise RuntimeError("Telegram returned HTTP 409")
+        self.listener._api = api
+        self.listener.run()
+        self.assertIn("HTTP 409", self.listener.status)
+        self.engine.start.assert_not_called()
+
+    def test_connection_errors_do_not_expose_token(self):
+        import requests
+        from core.telegram_commands import TelegramListener
+        with patch("core.telegram_commands.requests.Session") as session:
+            session.return_value.__enter__.return_value.post.side_effect = \
+                requests.ConnectionError(f"https://api.telegram.org/bot{TOKEN}/getMe")
+            with self.assertRaises(RuntimeError) as raised:
+                TelegramListener._api(self.listener, "getMe", {})
+        self.assertNotIn(TOKEN, str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

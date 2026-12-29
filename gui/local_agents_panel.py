@@ -47,9 +47,11 @@ class LocalAgentsPanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
         root.addWidget(QLabel("LOCAL RESEARCH & MEDIA"))
-        root.addWidget(QLabel(
+        warning = QLabel(
             "Provider calls may transmit prompts or incur charges. Start actions require "
-            "the JARVIS confirmation banner. Video requests use local files only."))
+            "the JARVIS confirmation banner. Video requests use local files only.")
+        warning.setWordWrap(True)
+        root.addWidget(warning)
         self._selector = QComboBox()
         for key, label in (
             ("gpt_researcher", "GPT Researcher"),
@@ -145,10 +147,12 @@ class LocalAgentsPanel(QWidget):
         row.addWidget(self._button("RUN ANALYSIS", self._run_trading, "primary"))
         row.addWidget(self._button("CHECK CLI", self._check_trading))
         layout.addLayout(row)
-        layout.addWidget(QLabel(
+        notice = QLabel(
             "Install TradingAgents separately and add its CLI to PATH. Analysis only; "
             "this connector cannot place financial orders. External market-data sources "
-            "depend on that project's configuration."))
+            "depend on that project's configuration.")
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
         self._pages.addWidget(page)
 
     def _build_moneyprinter(self):
@@ -182,10 +186,12 @@ class LocalAgentsPanel(QWidget):
         row.addWidget(self._button("CHECK TASKS", lambda: self._invoke_mp("tasks")))
         row.addWidget(self._button("CHECK TASK ID", lambda: self._invoke_mp("task")))
         layout.addLayout(row)
-        layout.addWidget(QLabel(
+        notice = QLabel(
             "The connector requests a single portrait render from a local video material, "
             "with voice, subtitles and music disabled. Check MoneyPrinterTurbo's own provider "
-            "configuration before approval; JARVIS cannot audit its internals."))
+            "configuration before approval; JARVIS cannot audit its internals.")
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
         self._pages.addWidget(page)
 
     def _change_page(self, *_args):

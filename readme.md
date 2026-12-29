@@ -328,10 +328,43 @@ encrypted.
 
 HotClip, CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
-WhatsApp/Telegram inbound groups, per-account authorization, and voice calls
-are not integrated. OpenClaw can send approved WhatsApp texts to configured
-E.164 recipients or Telegram texts to configured chat/group IDs; it cannot
-receive or authenticate inbound commands.
+WhatsApp inbound commands, incoming audio and voice calls are not integrated.
+OpenClaw can send approved WhatsApp texts to configured E.164 recipients or
+Telegram texts to configured chat/group IDs. Its own inbound policies are
+independent of JARVIS's Telegram command listener described below.
+
+### Agent controls and Telegram text commands
+
+The **AGENT CONTROLS** tab enables or disables each built-in task profile, its
+completion voice and its receipt of Telegram text commands. Disabling a profile
+pauses queued work and rejects new tasks; work already running continues. Voice
+selection applies to completed tasks delivered by voice, not Telegram replies.
+Choose an already-installed Piper voice for local speech, optionally paired
+with a Gemini voice that falls back to Piper on synthesis errors or quota
+failure. If no Piper voice is selected, the existing JARVIS voice is used.
+Voices are not automatically installed or assigned distinct genders; Gemini
+receives the spoken text. An unavailable or busy audio session is logged.
+
+To enable Telegram commands, create a Bot API bot, put its token in **AGENT
+CONTROLS**, and add exact numeric `user_id:chat_id` pairs, one per line. Start
+the bot in a private chat so it can reply; for a group, add the bot and
+authorize the user's ID with that group's ID. With group privacy mode, address
+commands to the bot, e.g. `/task@YourBot secretary plan my week`. Use `/status
+task_id` and `/result task_id` to retrieve a task from the same user and
+originating chat. Replies go privately to the sender, not to the group. Only
+explicit text commands received after the listener starts are processed; bots,
+forwarded and anonymous messages are rejected. Commands run in the restricted
+background task engine, not as arbitrary desktop, messaging or financial
+operations. The listener is opt-in and its status appears in the panel.
+
+Telegram receives messages, and the task's configured model provider may
+receive task text and recalled memory. The bot token is stored unencrypted in
+`config/api_keys.json`; protect that file. Do not share the token or run another
+polling consumer or webhook for the same bot. Updates are recorded before
+processing to prevent replay: an interruption can therefore lose a command
+being processed. Telegram's Bot API, group access and external services need
+separate configuration; these controls do not secure OpenClaw's own inbound
+channels.
 
 On Windows, `python setup.py` attempts to download and start the pinned n8n
 container. Docker Desktop with WSL 2 must already be installed and running;

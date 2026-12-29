@@ -704,6 +704,7 @@ class JarvisLive:
         self.ui.get_plugins = self._plugin_registry.list_for_ui
         self.ui.get_plugin_settings = self._plugin_registry.settings_schemas  # ⚙ settings tab
         self.ui.request_say = self.plugin_say   # plugins: mid-task speech channel
+        self.ui.speak_agent = self.speak_agent
 
         # Tool access for plugins that ORCHESTRATE other tools rather than doing
         # a job themselves — screen_agent is the first, and the reason this
@@ -726,7 +727,12 @@ class JarvisLive:
         # restart interrupted. A failure here costs the feature, never the app.
         try:
             from core.tasks import desktop as _tasks_desktop
-            _tasks_desktop.attach(self.ui)
+            _task_engine = _tasks_desktop.attach(self.ui)
+            from memory.config_manager import load_api_keys
+            _tg_cfg = load_api_keys().get("telegram_commands") or {}
+            if isinstance(_tg_cfg, dict) and _tg_cfg.get("enabled") is True:
+                from core import telegram_commands
+                telegram_commands.start(_task_engine, self.ui)
         except Exception as e:
             print(f"[Tasks] background tasks unavailable: {e}")
 
@@ -1083,6 +1089,42 @@ class JarvisLive:
                 await asyncio.sleep(6)   # gap between consecutive alerts
         except Exception as e:
             print(f"[Monitor] ⚠️ Background check error: {e}")
+
+    def speak_agent(self, agent: str, text: str, voice: str, gemini_voice: str = "") -> None:
+        """Speak with a chosen voice, using an installed Piper model as fallback."""
+        loop = getattr(self, "_loop", None)
+        if not loop or not self.session or self.ui.muted:
+            self.ui.write_log("ERR: Agent voice unavailable — the audio session is not ready.")
+            return
+
+        async def speak():
+            try:
+                from core.agent_controls import settings as agent_settings
+                from providers.tts_piper import PiperTTS, installed
+                if voice not in installed():
+                    raise RuntimeError(f"Piper voice {voice} is not installed")
+                if gemini_voice:
+                    from providers.tts_gemini_piper import GeminiPiperTTS
+                    provider = GeminiPiperTTS({"voice": gemini_voice, "fallback_voice": voice,
+                                               "follow_language": "0"})
+                else:
+                    provider = PiperTTS({"voice": voice, "follow_language": "0"})
+                chunks = [piece async for piece in provider.speak(text)]
+                if not chunks:
+                    raise RuntimeError("Piper returned no audio")
+                cfg = agent_settings(agent)
+                if not cfg["voice"] or not cfg["enabled"] or self.ui.muted:
+                    return
+                queue, done = self.audio_in_queue, self._turn_done_event
+                if queue is None or done is None or self._is_speaking or not queue.empty():
+                    raise RuntimeError("the speaker is busy")
+                for piece in chunks:
+                    queue.put_nowait(piece)
+                done.set()
+            except Exception as exc:
+                self.ui.write_log(f"ERR: Agent voice failed — {type(exc).__name__}: {exc}")
+
+        asyncio.run_coroutine_threadsafe(speak(), loop)
 
     def plugin_say(self, instruction: str) -> None:
         """
