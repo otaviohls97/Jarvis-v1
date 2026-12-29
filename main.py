@@ -38,7 +38,9 @@ import asyncio
 import re
 import threading
 import time
+import uuid
 import json
+import sqlite3
 import sys
 import traceback
 from contextlib import asynccontextmanager
@@ -53,7 +55,7 @@ from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
-    search_memory, set_trim_notifier,
+    search_memory, set_trim_notifier, record_conversation_turn,
 )
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
@@ -107,7 +109,7 @@ PROMPT_PATH     = BASE_DIR / "core" / "prompt.txt"
 #
 # It is reassigned on every connect, so a model that runs out of quota is
 # stepped over and the assistant keeps talking instead of failing to start.
-LIVE_MODEL          = "models/gemini-3.1-flash-live-preview"
+LIVE_MODEL          = "models/gemini-3.2-flash-live-preview"
 CHANNELS            = 1
 SEND_SAMPLE_RATE    = 16000 
 RECEIVE_SAMPLE_RATE = 24000
@@ -671,6 +673,7 @@ class JarvisLive:
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
+        self._memory_session_id = uuid.uuid4().hex
 
         self._enhanced_live = True  # proactive audio; auto-disabled if the server rejects it
         self._tuned_live    = True  # turn-taking / media / thinking knobs; same fallback
@@ -2057,6 +2060,7 @@ class JarvisLive:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
                                 self._session_log.append(f"User: {full_in}")
+                                self._remember_turn("user", full_in)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -2076,6 +2080,7 @@ class JarvisLive:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
                                 self._session_log.append(f"{self._asst_name}: {full_out}")
+                                self._remember_turn("assistant", full_out)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "jarvis",
@@ -2405,6 +2410,14 @@ class JarvisLive:
 
     # ── Session memory ──────────────────────────────────────────────────────────
 
+    def _remember_turn(self, role: str, text: str) -> None:
+        try:
+            record_conversation_turn(role, text, self._memory_session_id)
+        except (OSError, sqlite3.Error) as exc:
+            message = f"Local conversation memory could not be saved: {exc}"
+            print(f"[Memory] ⚠️ {message}")
+            self.ui.write_log(f"ERR: {message}")
+
     async def _save_session_summary(self) -> None:
         """Summarise the current session in 1-2 sentences and save to long_term.json."""
         log = self._session_log
@@ -2418,6 +2431,16 @@ class JarvisLive:
         lang = lang or "English"
 
         convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
+        if self._engine_mode() == "pipeline":
+            # Local conversations must not be sent to Gemini just to summarize
+            # them. Keep a compact, extractive note from the user's own turns.
+            user_turns = [line.removeprefix("User: ").strip()
+                          for line in log if line.startswith("User: ")]
+            summary = " / ".join(user_turns[-2:])[:280]
+            if summary:
+                save_session_summary(summary, lang)
+            return
+
         prompt = (
             f"Summarize this conversation in 1-2 sentences in {lang}. "
             "Focus on what the user accomplished or discussed. "
@@ -2624,6 +2647,17 @@ class JarvisLive:
             from providers import registry
 
             pipe = get_pipeline()
+            for slot in ("stt", "tts"):
+                provider_id = str(pipe.get(slot) or "").strip()
+                if not provider_id:
+                    continue
+                provider_cfg = get_provider_config(provider_id)
+                missing = registry.missing_fields(provider_id, provider_cfg)
+                if missing:
+                    raise RuntimeError(
+                        f"{provider_id} needs: {', '.join(missing)}")
+                registry.build(provider_id, provider_cfg)
+
             llm_id = str(pipe.get("llm") or "").strip()
             if not llm_id:
                 raise RuntimeError("no language model is chosen")
@@ -2655,12 +2689,16 @@ class JarvisLive:
             caps["audio_out"] = bool(str(pipe.get("tts") or "").strip())
             return caps
         except Exception as e:
-            # A local engine that will not start must never mean no assistant.
-            # Falling back to Live is the whole reason the ladder exists, and
-            # the reason is said out loud rather than left in a console.
+            # A local engine that will not start must not silently change where
+            # the conversation goes. Gemini Live remains a fallback only when
+            # the user selected Gemini mode.
             # Said once per reason, not on every reconnect attempt.
-            note = (f"SYS: local engine unavailable ({e}) — using Gemini Live."
-                    if _gemini_usable() else f"SYS: local engine unavailable ({e}).")
+            if self._engine_mode() == "pipeline":
+                note = f"SYS: local engine unavailable ({e}) — staying offline."
+            elif _gemini_usable():
+                note = f"SYS: local engine unavailable ({e}) — using Gemini Live."
+            else:
+                note = f"SYS: local engine unavailable ({e})."
             if note != getattr(self, "_engine_fail_said", ""):
                 self._engine_fail_said = note
                 self.ui.write_log(note)
@@ -2773,6 +2811,17 @@ class JarvisLive:
                 # install this returns None in a few microseconds and nothing
                 # below behaves any differently.
                 self._engine_caps = self._resolve_engine_caps()
+                if self._engine_mode() == "pipeline" and self._engine_caps is None:
+                    # A selected local/private setup must never leak a failed
+                    # connection into Gemini Live as an automatic fallback.
+                    if not getattr(self, "_no_engine_said", False):
+                        self._no_engine_said = True
+                        self.ui.write_log(
+                            "SYS: Local setup is unavailable — conversation remains offline. "
+                            "Check ENGINE & PROVIDERS; no Gemini Live fallback was used.")
+                    self.ui.set_state("SLEEPING")
+                    await asyncio.sleep(5)
+                    continue
                 if self._engine_caps is None and not _gemini_usable():
                     # Nothing can hold the conversation: Gemini has no key (or the
                     # user chose not to use it) and no local engine is set up.

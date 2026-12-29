@@ -404,8 +404,9 @@ def set_wallpaper(image_path: str) -> str:
         return outcome.failed(
             "set_wallpaper",
             f"there is no file at '{raw}'. If the exact path is not known, "
-            f"find the picture with file_controller (action='find') and call "
-            f"again with the path it returns", path=raw)
+            f"find it with local_file_search (action='search', kind='image'); "
+            f"for visual descriptions, set analyze_media=true and use the exact "
+            f"path it returns", path=raw)
     if path.suffix.lower() not in _IMAGE_EXTS:
         return outcome.failed("set_wallpaper",
                               f"'{path.name}' is not an image file", path=raw)
@@ -769,7 +770,8 @@ TOOL = {
         "For 'wallpaper', 'path' must be the real path of an existing image: "
         "copy it exactly from the tool that produced it (generate_image says "
         "where it saved), and if you do not have it, find the file with "
-        "file_controller action='find' first. The change is reversible, so "
+        "local_file_search action='search' first (use kind='image' and "
+        "analyze_media=true for visual descriptions). The change is reversible, so "
         "set it without asking first. "
         "It does ONLY those. For typing, clicking, hotkeys, screenshots or "
         "closing an application use computer_control; for opening one use "

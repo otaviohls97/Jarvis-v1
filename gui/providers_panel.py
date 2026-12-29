@@ -181,8 +181,8 @@ class ProvidersOverlay(_HudOverlay):
             "gemini")
         self._card_local = self._mode_card(
             "🖥  MY OWN SETUP",
-            "Your choice of hearing, thinking and speaking. Can run entirely on "
-            "this computer, with nothing leaving it. Slower: 1.5 to 4 seconds.",
+            "Keep hearing and thinking on this computer. Choose a local voice, "
+            "or send only the reply text to Gemini for speech with Piper fallback.",
             "pipeline")
         cards.addWidget(self._card_gemini)
         cards.addWidget(self._card_local)

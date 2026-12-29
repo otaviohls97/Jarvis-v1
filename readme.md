@@ -219,12 +219,12 @@ you.
 | 🪜 Model Ladder | Every Gemini model the key can reach, in one measured order — a quota, a timeout, an outage or a retired model steps to the next rung instead of failing |
 | 🔌 Choose Your Engine | Gemini Live, or your own STT + LLM + TTS — picked in the UI, no file editing |
 | 🏠 Local & Third-Party Models | Ollama · LM Studio · llama.cpp · vLLM · OpenAI · Groq · DeepSeek · Mistral · xAI · OpenRouter — one setting, because they share a protocol |
-| 🗣️ Local Speech | Whisper on your CPU for hearing, Piper for speaking — **~50 languages**, neural, entirely offline |
+| 🗣️ Local Speech | Whisper on your CPU for hearing, Piper for speaking — **~50 languages**, neural, entirely offline; optional Gemini speech with automatic Piper fallback |
 | 🌍 The Voice Follows You | Whisper hears which language you spoke; the answer comes back in that language's voice, switching mid-conversation |
 | 🤫 Reasoning Stays Private | `<think>` blocks from qwen3, deepseek-r1 and their distills are never read aloud |
 | 🎙️ ElevenLabs Voice | One voice that speaks every language, streamed |
 | 🧮 Tool Budget | A small model is given the tools that matter instead of all 45 — core-first, by count and by size |
-| 🎙️ Real-time Voice | Ultra-low latency conversation in any language via Gemini Live API |
+| 🎙️ Real-time Voice | `gemini-3.2-flash-live-preview` first, with automatic fallback on access, availability or quota errors |
 | 🎨 Live Theming | Recolour the entire HUD from a hue wheel or hex — the avatar retints with it |
 | 〰️ Reactive HUD | Waveform pulses to real audio — your mic while listening, JARVIS while speaking |
 | 🎙️ Voice Picker | Choose from 5 native Gemini voices and switch live from the UI — no restart |
@@ -243,7 +243,7 @@ you.
 | 🗺️ Dynamic Content Panel | Scrollable display layer beneath the HUD that renders web results, news, and search data |
 | 🔍 Multi-Mode Web Search | `news` / `research` / `price` / `compare` / `search` — Gemini Grounded first, DDG fallback |
 | ⏰ Smart Reminders | OS-native scheduled notifications (Windows Task Scheduler / macOS LaunchAgent / Linux systemd) — and said aloud at that moment while the assistant is running |
-| 📂 File Processor | Read, summarize, and answer questions about local files |
+| 📂 File Processor | Read and summarize local files; optional MinerU parses long/scanned PDFs and Office documents to Markdown |
 | 🌐 Browser Control | Open URLs, navigate tabs, and interact with the browser by voice |
 | 📨 Send Message | Compose and send messages through WhatsApp, Telegram, and more |
 | 🖱️ Desktop Control | Taskbar, window management, and desktop-level operations |
@@ -399,7 +399,7 @@ reach them.
 
 ## 📦 Previously, in Mark LVI
 
-**Nothing new is installed by default.** Talking to a model — local or hosted — uses `httpx`, which already ships with `google-genai`. The system's own voices need no Python package at all. Local speech recognition (`faster-whisper`) and the neural voice (`piper-tts`) are one-click installs from inside the panel, and are deliberately absent from `requirements.txt`: a fresh clone that only ever uses Gemini should not download several hundred megabytes for a feature it will not open.
+Talking to a model — local or hosted — uses `httpx`, which already ships with `google-genai`. The normal JARVIS setup now installs `faster-whisper` and downloads its multilingual `base` model for local transcription and media search. The neural voice (`piper-tts`) remains an optional one-click install from the panel.
 
 ### The choice
 
@@ -451,6 +451,8 @@ A Piper voice is trained for one language, so a multilingual assistant has to kn
 ```
 
 Switch language mid-conversation and the voice switches with you. No detection, no dependency, no guess — just information the pipeline was already holding.
+
+The local pipeline can also use **Gemini TTS as its preferred voice**, with Piper prepared locally as an automatic fallback for quota, network or service errors. Only the text of each assistant reply is sent for speech synthesis; microphone audio, recognized speech, conversation history and saved memory are not included. The local model still handles the conversation. The interface does not change on fallback, although Piper's voice may sound different from Gemini's.
 
 Only voices already on disk are considered: fetching sixty megabytes in the middle of a sentence would be a worse failure than the wrong accent. Choosing a voice in the panel downloads it there and then, and the connect warm-up fetches anything still missing before you have spoken.
 
@@ -707,7 +709,7 @@ Nothing is removed to get there. And `tier` — the per-file override that decid
 * A tool result whose call had been trimmed out of the history is an orphan several servers reject outright — and one a model reads as something the user said. The history window never cuts through an exchange.
 * A model that emits two tool calls in one turn is not asked again until **both** have answers; the second result would otherwise arrive with no call to attach to.
 * A generation that fails still ends the turn. Without that the interface sits in THINKING for ever and the stall watchdog reconnects an engine whose only problem was one bad request.
-* A half-configured engine falls back to Gemini Live **and says why** — *"local engine unavailable (openai_compat needs: Address, Model)"* — instead of failing to start.
+* A selected local pipeline that cannot start stays offline instead of silently sending the conversation to Gemini Live.
 * An image sent to a model that cannot see is replaced by a note saying so. The words survive; dropping it silently made the assistant look like it had ignored the question.
 * Token-level transcript pieces were joined with spaces by the receive loop — which is right for Gemini's phrase-level chunks and produced **"Hel lo ! How c an I assis t y ou today?"** for a chat API. The engine emits whole sentences now, and speech starts at the first full stop rather than at the end of the reply.
 * An emoji was **read out by name**: "How can I help? 😊" became "…smiling face with smiling eyes". Removed on the way to the voice only — it stays in the log, because the model did write it. The first attempt used the emoji range everybody copies, U+24C2–U+1F251, which spans all of CJK and deleted a Japanese sentence outright; the ranges are narrow now and nine scripts are tested.
@@ -815,11 +817,33 @@ Storage and prompt budget are now separate problems:
 
 * **Nothing is deleted.** The cap is a runaway guard normal use never approaches, and if it is ever hit it says so in the activity log instead of on stdout.
 * **The prompt carries a core, not a dump.** Identity in full, then the most recently updated facts, budgeted — measured at **971 characters on a memory holding 62 stored facts.** That is *smaller* than the old whole-store cap, so sessions now connect with fewer tokens than before.
-* **The rest is fetched on demand.** A `recall_memory` tool searches the full store locally — no network, no second model, well under a millisecond.
+* **The rest is fetched on demand.** A `recall_memory` tool searches facts and conversation turns locally without sending the archive to a model for search.
 
 The part that is easy to get wrong: **a model cannot look something up if it doesn't know the thing exists.** So the prompt also carries an **index of the keys** it had no room for. Without it, "who is Ayşe?" gets "I don't know" while `ayse_sister` sits on disk unread. That index interleaves categories rather than sorting by recency — sorted like the core, a memory with forty preferences pushed the one entry the index existed for off the end.
 
-⚙ → **🧠 MEMORY** shows every stored fact, when it was learned, and a ✕ to forget it. Everything stays in `memory/long_term.json` on your machine.
+⚙ → **🧠 MEMORY** shows remembered facts and saved conversation turns, with controls to forget individual items. The ASSOCIATIONS view shows local similarity and same-session links; scroll to zoom and drag to pan. Facts remain in `memory/long_term.json`; conversation history and graph links are stored in the ignored `memory/associative.sqlite3`.
+
+The local graph uses lightweight on-device term similarity and session links, with no embedding service or cloud call. For a larger cognitive-memory project, [Cognee](https://github.com/topoteretes/cognee) is an Apache-2.0 agent-memory/knowledge-graph reference; JARVIS keeps this implementation in SQLite to avoid making its database and model stack a required dependency.
+
+### 📚 Optional MinerU document parsing
+
+For long or scanned PDFs and Office files, ask JARVIS to process the file with **MinerU**. The `mineru` action runs `mineru-kit parse` locally and writes `<filename>_mineru.md` beside the input. It supports PDF, common Word/PowerPoint/Excel formats and document images; the result can then be read or summarized through the existing file workflow. For private follow-up analysis, keep JARVIS on its local model pipeline; summaries follow the model selected in ENGINE & PROVIDERS.
+
+MinerU is intentionally integrated as an isolated optional tool rather than a dependency of the main JARVIS environment. Its current 4.x release requires Python 3.11–3.14 and downloads parsing models on first use. Install it in a separate environment, then expose `mineru-kit` on `PATH` or set `JARVIS_MINERU_KIT` to its executable:
+
+```bash
+python3.12 -m venv .mineru
+source .mineru/bin/activate
+python -m pip install "mineru>=4,<5"
+```
+
+On Windows, activate `.mineru\Scripts\Activate.ps1` instead. Model weights are downloaded from the configured upstream source the first time; document contents are parsed locally and are not uploaded by the MinerU action. If MinerU is absent, JARVIS reports that clearly and does not silently send the document to a cloud parser.
+
+### 🔎 Local file search
+
+`local_file_search` indexes the current user's home folder and accessible mounted data volumes. It skips common system, cache, recycle-bin, and development dependency folders; it does not elevate permissions or scan other user profiles. The first search builds a local SQLite/FTS index at `memory/file_search.sqlite3`; later searches refresh file metadata and re-read files that changed. File names, modified dates, and locally extracted text from PDFs, common Office files, and text/code formats can be searched without a cloud request.
+
+For scene descriptions in photos/video frames or speech and lyrics in audio/video, search with `analyze_media=true`. This uses only a verified local vision model from the configured local pipeline and a cached `faster-whisper` base model; missing models are reported, never replaced with Gemini or another cloud service. The initial media pass may take a long time. Scanned PDFs and legacy Office files may need the optional MinerU action first; its generated Markdown is then available to the local text index. The index contains extracted text and media descriptions on disk, so remove `memory/file_search.sqlite3` if you want to erase it.
 
 ### ↩️ Undo — it can take back what it did
 
@@ -926,7 +950,11 @@ python setup.py        # installs deps for YOUR OS + the browser automation engi
 python main.py
 ```
 
-`setup.py` only ever installs what your operating system needs — the Windows-only libraries are skipped automatically on macOS and Linux, and vice-versa. It also checks your Python version up front, so a wrong interpreter fails with a sentence instead of a wall of pip output. Prefer to do it by hand? `pip install -r requirements.txt` works too.
+`setup.py` installs dependencies for your operating system and downloads Whisper's local multilingual `base` model once. This model download sends no audio or personal files. It also checks your Python version up front, so a wrong interpreter fails with a sentence instead of a wall of pip output. For a manual install, run `pip install -r requirements.txt`, then cache the same model with:
+
+```bash
+python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8', cpu_threads=2)"
+```
 
 > ⚠️ **Installation Note:** If you hit a `ModuleNotFoundError` for an OS-specific package, install it with `pip install <module_name>`. The optional **wake word** engine is *not* installed here — grab it in one click from **⚙ → WAKE WORD** inside the app.
 
@@ -949,7 +977,7 @@ python main.py
 | **Academy plugins** | `sgp4`, `babel` and `av` are installed with everything else. The Push-up counter's body tracking needs `pip install mediapipe` (about 50 MB), which is not installed by default |
 | **Wake word** *(optional)* | One-click download from ⚙ → WAKE WORD (`openwakeword`, a few MB, fully local) |
 | **A different engine** *(optional)* | Nothing extra. ⚙ → ENGINE & PROVIDERS talks to any local or hosted model over HTTP using a library the app already has |
-| **Local speech recognition** *(optional)* | `faster-whisper`, installed from the same panel. **CPU is the default** — a GPU is an option, never a requirement |
+| **Local speech recognition** | `faster-whisper` and its multilingual `base` model are installed by `setup.py`. **CPU is the default** — a GPU is an option, never a requirement |
 | **Local voice** *(optional)* | `piper-tts` for a neural voice in ~50 languages, one click from the panel — or nothing at all, and it uses the voices your OS already has |
 
 ---
@@ -991,6 +1019,7 @@ Mark LVIII/
 │   ├── tts_piper.py          # Neural voice here, ~50 languages, follows the one you speak
 │   ├── tts_system.py         # Windows SAPI / macOS say / Linux espeak-ng — nothing to download
 │   ├── tts_elevenlabs.py     # One voice, every language, streamed
+│   ├── tts_gemini_piper.py   # Gemini speech with local Piper failover
 │   ├── engine_pipeline.py    # STT -> LLM -> TTS, wearing the Live session's interface
 │   ├── _tests.py             # `python -m providers._tests` — no network, no key needed
 │   └── voices/               # Piper voices, downloaded on demand (git-ignored)
@@ -1023,6 +1052,7 @@ Mark LVIII/
 │   ├── open_app.py           # Application launcher (per-OS name map)
 │   ├── browser_control.py    # Web browser control
 │   ├── file_controller.py    # File system operations
+│   ├── local_file_search.py  # Local full-text and optional local media index
 │   ├── file_processor.py     # Document reading and summarization
 │   ├── send_message.py       # Messaging integration
 │   ├── weather_report.py     # Live weather data
@@ -1030,6 +1060,7 @@ Mark LVIII/
 │   └── desktop.py            # Desktop and taskbar control
 ├── memory/
 │   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
+│   └── associative_memory.py # Local conversation archive, similarity links and retrieval
 │   ├── config_manager.py     # api_keys.json access — key, OS, name, voice, colour, toggles
 │   ├── long_term.json        # Persistent store — created on first run
 │   ├── routines.json         # Your routines and quiet hours (git-ignored)
@@ -1110,7 +1141,9 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 |---|---|---|
 | Gemini API key, plugin and provider credentials | `config/api_keys.json` | **Plaintext.** Anyone with your user account can read it. Treat it like a password file. |
 | Dashboard TLS certificate + private key | `config/certs/` | Generated locally, self-signed, never leaves the machine. |
-| What the assistant remembers about you | `memory/long_term.json` | Delete the file to make it forget everything. |
+| Facts and preferences | `memory/long_term.json` | Delete to remove remembered facts. |
+| Conversation turns and associations | `memory/associative.sqlite3` | Local-only archive; delete to remove conversation history and graph links. |
+| Extracted file text and local media descriptions | `memory/file_search.sqlite3` | Local-only search index; delete to remove indexed content. |
 | Background tasks, their checkpoints and saved pages | `memory/tasks/` | Delete a task's files to remove it; finished tasks beyond the latest 100 are pruned. |
 | Task reports | `reports/` | Plain Markdown. |
 | Your routines and quiet hours | `memory/routines.json` | Delete it and the built-in routines are recreated from your settings. |
@@ -1119,9 +1152,9 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 
 All of them are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
 
-Your voice is streamed to Google's Gemini Live API while a session is open; that is the one thing that leaves your computer, and it stops when you mute or close the app.
+With **Gemini Live**, your voice is streamed to Google while a session is open; it stops when you mute or close the app. In the **local pipeline**, microphone audio, transcripts, the local conversation, its session note and the persistent turn archive stay on this computer. One-shot model work also uses the selected local model without a Gemini fallback. If you choose Gemini TTS, only the assistant's reply text is sent to Google to generate speech. Grounded web search and other tools that contact external services still send the query or data they need when you explicitly use them.
 
-**Mark LVI changes what that sentence can say about you.** Choose a local engine — Whisper on your CPU, a model served by Ollama or LM Studio, your system's own voice — and nothing leaves the machine at all: no audio, no transcript, no key, no account. Choose a hosted provider instead and your audio and text go to that vendor rather than to Google. The panel says which is which, and the assistant never quietly switches between them.
+The local pipeline never silently falls back to Gemini Live if its configured local engine is unavailable. Choose a local Whisper/STT and a model served by Ollama or LM Studio for local conversation; hosted providers remain available as explicit choices in the same panel.
 
 ---
 

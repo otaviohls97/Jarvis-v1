@@ -424,8 +424,9 @@ def video_player(parameters: dict = None, response=None, player=None,
         return outcome.failed(
             "video_player",
             f"there is no file at '{source}'. If the exact path is not known, "
-            f"find it with file_controller (action='find') and call again with "
-            f"the path it returns", asked=source)
+            f"find it with local_file_search (action='search', kind='video'); "
+            f"set analyze_media=true for dialogue or scene descriptions, then "
+            f"call again with the exact path it returns", asked=source)
 
     if _is_url(source) and not _YT.search(source):
         if Path(source.split("?")[0]).suffix.lower() in _IMAGE_EXTS:
@@ -524,8 +525,9 @@ TOOL = {
         "'source' accepts the full path of a file on this computer, a direct "
         "video URL, a YouTube link, or a description to search YouTube for. "
         "For a file, copy its path exactly from the tool that produced it; if "
-        "you do not have the path, find the file with file_controller "
-        "action='find' first - never invent one. Pictures are shown; videos "
+        "you do not have the path, find it with local_file_search action='search' "
+        "first - use kind='image'/'video' and analyze_media=true for descriptions "
+        "of contents; never invent a path. Pictures are shown; videos "
         "play. "
         "Set 'source_type' from what the user MEANT: 'file' when it is "
         "something on their own computer, 'web' when they mean YouTube or "

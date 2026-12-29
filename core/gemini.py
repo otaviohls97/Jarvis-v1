@@ -193,18 +193,18 @@ _LADDERS = {
 # live-translate and a robotics streaming model, none of which are assistants
 # at all.
 #
-# So there are two: the current one, and the native-audio model this assistant
-# used before it, which is known to work here. A mismatch in config is already
-# survivable — the connect loop drops the tuning and proactive-audio fields and
-# reconnects when the server rejects them.
+# Keep the newest Live preview first, then known-working previous models. A
+# mismatch in config is survivable — the connect loop drops tuning and
+# proactive-audio fields and reconnects when the server rejects them.
 LIVE_MODELS = (
+    "models/gemini-3.2-flash-live-preview",
     "models/gemini-3.1-flash-live-preview",
     "models/gemini-2.5-flash-native-audio-preview-12-2025",
 )
 
 # The Live model to use for one-shot calls. main.py owns the real one; this is
 # only the fallback for when this module is imported without it (tests).
-_LIVE_FALLBACK = "models/gemini-3.1-flash-live-preview"
+_LIVE_FALLBACK = "models/gemini-3.2-flash-live-preview"
 
 # How many one-shot Live sessions may exist at once.
 #
@@ -657,6 +657,46 @@ def _provider_first() -> bool:
     return _provider_settings()[1]
 
 
+def _local_pipeline_settings() -> tuple[bool, str]:
+    """Return (local pipeline selected, local model id).
+
+    Side calls normally use Gemini first. In a local conversation that would
+    send files, screenshots and prompts to a second vendor without the user
+    asking for it, so non-search model work stays on the configured machine.
+    Grounded web search is intentionally excluded: it is an explicit network
+    feature and local chat providers cannot return Google's grounding evidence.
+    """
+    try:
+        from memory.config_manager import get_pipeline, get_provider_config, get_provider_mode
+        if get_provider_mode() != "pipeline":
+            return False, ""
+    except Exception as exc:
+        print(f"[Privacy] Could not read engine mode; blocking cloud side calls: {exc}")
+        return True, ""
+
+    try:
+        provider_id = str((get_pipeline() or {}).get("llm") or "").strip()
+        if not provider_id:
+            return True, ""
+
+        from providers import registry
+        entry = registry.catalog_entry(provider_id)
+        if entry.get("local") is True:
+            return True, provider_id
+        if entry.get("local") is False:
+            return False, ""
+
+        cfg = get_provider_config(provider_id)
+        from providers.llm_openai import _is_own_hardware
+        if _is_own_hardware(cfg.get("base_url", "")):
+            return True, provider_id
+        return False, ""
+    except Exception as exc:
+        print(f"[Privacy] Could not verify the pipeline model; blocking cloud "
+              f"side calls: {exc}")
+        return True, ""
+
+
 def _to_openai_messages(contents, config) -> tuple[list[dict], Optional[float]]:
     """REST `contents` -> OpenAI `messages`, with the system instruction split
     out of the config where one was given.
@@ -736,11 +776,24 @@ def call(contents, tier: str = FAST, config=None,
     if ladder is None:
         ladder = (tier,) + tuple(m for m in _LADDERS[SMART] if m != tier)
 
+    local_mode, local_provider = (_local_pipeline_settings()
+                                  if tier != SEARCH else (False, ""))
+    if local_mode and not local_provider:
+        print("[Privacy] No verified local model; side call was not sent.")
+        return None
+    if local_provider:
+        # Do not let a failed local side call fall through to a cloud model.
+        # The Gemini TTS provider is separate and receives only spoken reply text.
+        provider = local_provider
+        rungs = (PROVIDER_PREFIX + local_provider,)
+        ladder = rungs
+
     # A configured provider joins the ladder — behind Gemini by default, in
     # front of it when the user has asked for that. One config read; on an
     # install with no provider this is an empty tuple and nothing changes.
-    rungs = _provider_rungs(tier)
-    if rungs:
+    if not local_provider:
+        rungs = _provider_rungs(tier)
+    if rungs and not local_provider:
         ladder = (rungs + tuple(ladder)) if _provider_first() \
             else (tuple(ladder) + rungs)
 

@@ -1,5 +1,5 @@
 import json
-import re
+import hashlib
 from datetime import datetime
 from threading import Lock
 from pathlib import Path
@@ -82,6 +82,35 @@ def _all_entries(memory: dict) -> list[tuple]:
     return entries
 
 
+def _sync_associative_memory(memory: dict) -> None:
+    from memory import associative_memory
+
+    facts = []
+    for category, items in memory.items():
+        if category == "sessions":
+            continue
+        if not isinstance(items, dict):
+            continue
+        for key, entry in items.items():
+            value = _entry_value(entry)
+            if value:
+                updated = entry.get("updated", "") if isinstance(entry, dict) else ""
+                facts.append((category, key, value, updated))
+
+    sessions = memory.get("sessions", [])
+    if isinstance(sessions, list):
+        for entry in sessions:
+            if not isinstance(entry, dict):
+                continue
+            summary = str(entry.get("summary", "")).strip()
+            if not summary:
+                continue
+            date = str(entry.get("date", ""))
+            suffix = hashlib.sha256(summary.encode("utf-8")).hexdigest()[:10]
+            facts.append(("session_summary", f"{date}-{suffix}", summary, date))
+    associative_memory.replace_facts(facts)
+
+
 # Set by main.py so a trim can reach the activity log. Deleting something a
 # person told you and mentioning it only on stdout is how a memory loses trust.
 _trim_notifier = None
@@ -125,6 +154,7 @@ def save_memory(memory: dict) -> None:
             json.dumps(memory, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+    _sync_associative_memory(memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -215,6 +245,9 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     already speaks before any slow step."""
     if not memory:
         return ""
+    _sync_associative_memory(memory)
+    from memory import associative_memory
+    has_archive = associative_memory.has_conversations()
 
     core_lines: list[str] = []
 
@@ -295,13 +328,19 @@ def format_memory_for_prompt(memory: dict | None) -> str:
             core_lines.append(f"{label}:")
             core_lines.extend(shown[cat])
 
-    if not core_lines and not indexed:
+    if not core_lines and not indexed and not has_archive:
         return ""
 
     out = [
         "[WHAT YOU KNOW ABOUT THIS PERSON — use naturally, never recite like a list]",
         *core_lines,
     ]
+    if has_archive:
+        out.extend([
+            "",
+            "[LOCAL CONVERSATION ARCHIVE — full turns are stored on this machine. "
+            "Use recall_memory with keywords to search earlier sessions when relevant.]",
+        ])
 
     # 3. The index of what is on disk but not in this prompt
     if indexed:
@@ -326,80 +365,57 @@ def format_memory_for_prompt(memory: dict | None) -> str:
 
 # ── Recall ────────────────────────────────────────────────────────────────────
 
-def _score(query_words: list[str], cat: str, key: str, value: str) -> int:
-    """Cheap lexical relevance. No embeddings, no network, no model call - this
-    runs in well under a millisecond, which is the entire point: recall must
-    cost one model round trip, never two."""
-    hay_key = _pretty(key).lower()
-    hay_val = value.lower()
-    score   = 0
-    for w in query_words:
-        if not w:
-            continue
-        if w == hay_key:
-            score += 10
-        elif w in hay_key:
-            score += 6
-        if w in hay_val:
-            score += 3
-        if w in cat:
-            score += 1
-    return score
-
-
 def search_memory(query: str, limit: int = 8) -> str:
-    """Find stored facts matching `query`. Backs the recall_memory tool.
+    """Find stored memories matching `query`. Backs the recall_memory tool.
 
     An empty query is treated as "show me everything you know", capped - the
     model asks that when the user says "what do you remember about me?"."""
-    memory = load_memory()
-    words  = [w for w in re.split(r"[^\w]+", (query or "").lower()) if len(w) > 1]
+    from core.outcome import untrusted
+    from memory import associative_memory
 
-    rows: list[tuple[int, str, str, str]] = []
-    for cat, items in memory.items():
-        if not isinstance(items, dict):
-            continue                     # skip 'sessions', which is a list
-        for key, entry in items.items():
-            val = _entry_value(entry)
-            if not val:
-                continue
-            s = _score(words, cat, key, val) if words else 1
-            if s > 0:
-                rows.append((s, cat, key, val))
-
+    _sync_associative_memory(load_memory())
+    rows = associative_memory.search(query, limit=max(1, limit) + 1)
     if not rows:
         return (f"Nothing stored about '{query}'." if query
                 else "I have not stored anything about this person yet.")
-
-    rows.sort(key=lambda r: (-r[0], r[2]))
-    lines = [f"{cat}/{_pretty(key)}: {val}" for _s, cat, key, val in rows[:max(1, limit)]]
-    head  = (f"Stored facts matching '{query}':" if query
+    more = len(rows) > max(1, limit)
+    rows = rows[:max(1, limit)]
+    lines = []
+    for row in rows:
+        value = row["value"]
+        if row["category"] in {"conversation", "session_summary"}:
+            value = untrusted("memory-archive", value)
+        lines.append(f"{row['category']}/{_pretty(row['key'])}: {value}")
+    head  = (f"Stored memories matching '{query}':" if query
              else "Everything currently stored:")
-    more  = (f"\n(+{len(rows) - len(lines)} more — search with a narrower keyword)"
-             if len(rows) > len(lines) else "")
-    return head + "\n" + "\n".join(lines) + more
+    if more:
+        lines.append("More matches are stored; narrow the query to continue.")
+    return head + "\n" + "\n".join(lines)
 
 
 def all_entries_for_ui() -> list[dict]:
-    """Flat list for the memory panel: what JARVIS knows, and when it learned it.
-    Sorted newest first so the panel opens on what changed most recently."""
-    memory = load_memory()
-    rows = []
-    for cat, items in memory.items():
-        if not isinstance(items, dict):
-            continue
-        for key, entry in items.items():
-            val = _entry_value(entry)
-            if not val:
-                continue
-            rows.append({
-                "category": cat,
-                "key":      key,
-                "value":    val,
-                "updated":  (entry.get("updated", "") if isinstance(entry, dict) else ""),
-            })
-    rows.sort(key=lambda r: (r["updated"] or "0000-00-00"), reverse=True)
-    return rows
+    """Return all saved facts and conversation turns, newest first."""
+    from memory import associative_memory
+
+    _sync_associative_memory(load_memory())
+    return associative_memory.nodes_for_ui()
+
+
+def memory_links_for_ui() -> list[dict]:
+    from memory import associative_memory
+    return associative_memory.links_for_ui()
+
+
+def record_conversation_turn(role: str, text: str, session_id: str) -> str:
+    from memory import associative_memory
+    return associative_memory.record_turn(role, text, session_id)
+
+
+def forget_conversation(node_id: str) -> None:
+    if not node_id.startswith("turn:"):
+        return
+    from memory import associative_memory
+    associative_memory.delete_node(node_id)
 
 def remember(key: str, value: str, category: str = "notes") -> str:
     valid = {"identity", "preferences", "projects", "relationships", "wishes", "notes"}
@@ -411,11 +427,29 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 def forget(key: str, category: str = "notes") -> str:
     memory = load_memory()
+    if category == "session_summary":
+        sessions = memory.get("sessions", [])
+        if isinstance(sessions, list):
+            for index, entry in enumerate(sessions):
+                if not isinstance(entry, dict):
+                    continue
+                summary = str(entry.get("summary", ""))
+                date = str(entry.get("date", ""))
+                suffix = hashlib.sha256(summary.encode("utf-8")).hexdigest()[:10]
+                if f"{date}-{suffix}" == key:
+                    sessions.pop(index)
+                    memory["sessions"] = sessions
+                    save_memory(memory)
+                    from memory import associative_memory
+                    associative_memory.delete_node(f"fact:{category}:{key}")
+                    return f"Forgotten: {category}/{key}"
     cat    = memory.get(category, {})
     if key in cat:
         del cat[key]
         memory[category] = cat
         save_memory(memory)
+        from memory import associative_memory
+        associative_memory.delete_node(f"fact:{category}:{key}")
         return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 
@@ -451,6 +485,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
             json.dumps(memory, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+    _sync_associative_memory(memory)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 

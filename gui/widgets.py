@@ -379,8 +379,8 @@ class FileDropZone(QWidget):
             self, "Select a file for JARVIS", str(Path.home()),
             "All Files (*.*);;"
             "Images (*.jpg *.jpeg *.png *.gif *.webp *.bmp *.svg);;"
-            "Documents (*.pdf *.docx *.txt *.md *.pptx);;"
-            "Data (*.csv *.xlsx *.json *.xml);;"
+            "Documents (*.pdf *.doc *.docx *.odt *.ppt *.pptx *.odp *.xls *.xlsx *.ods *.txt *.md);;"
+            "Data (*.csv *.tsv *.xlsx *.xls *.ods *.json *.xml);;"
             "Code (*.py *.js *.ts *.html *.css *.java *.cpp *.go);;"
             "Audio (*.mp3 *.wav *.ogg *.m4a *.aac *.flac);;"
             "Video (*.mp4 *.avi *.mov *.mkv *.wmv *.webm);;"

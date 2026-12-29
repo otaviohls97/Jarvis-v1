@@ -85,6 +85,53 @@ def _output_path(src: Path, suffix: str, new_ext: str = None) -> Path:
     name = f"{src.stem}_{suffix}{ext}"
     return src.parent / name
 
+
+_MINERU_FORMATS = {
+    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx",
+    ".odt", ".ods", ".odp", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+}
+
+
+def _process_with_mineru(path: Path) -> str:
+    if path.suffix.lower() not in _MINERU_FORMATS:
+        return f"MinerU does not support this file type: {path.suffix or '(none)'}"
+
+    configured = os.environ.get("JARVIS_MINERU_KIT", "").strip()
+    executable = configured or shutil.which("mineru-kit")
+    if not executable:
+        return (
+            "MinerU is not installed. Install mineru>=4,<5 in a separate Python "
+            "3.11–3.14 environment, then expose mineru-kit on PATH or set "
+            "JARVIS_MINERU_KIT to its executable. Parsing stays local; the "
+            "required models are downloaded on first use."
+        )
+    if configured and not Path(configured).is_file():
+        return f"JARVIS_MINERU_KIT does not point to a file: {configured}"
+
+    output = path.with_name(f"{path.stem}_mineru.md")
+    if output.exists():
+        return f"MinerU output already exists; move it before parsing again: {output}"
+
+    command = [
+        executable, "parse", str(path.resolve()), "-o", str(output.resolve()),
+        "--tier", "standard",
+    ]
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=1800, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return "MinerU parsing timed out after 30 minutes. The input file was not removed."
+    except OSError as exc:
+        return f"Could not start MinerU: {exc}"
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[-1200:]
+        return f"MinerU parsing failed (exit {result.returncode}): {detail or 'no diagnostic output'}"
+    if not output.is_file() or output.stat().st_size == 0:
+        return f"MinerU exited successfully but did not create its Markdown output: {output}"
+    return f"MinerU parsed the document locally ({output.stat().st_size} bytes): {output}"
+
 def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
     try:
         from PIL import Image
@@ -805,6 +852,9 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     if player:
         player.write_log(log_msg)
 
+    if action in {"mineru", "parse_mineru", "parse_document"}:
+        return outcome.untrusted("file:mineru", _process_with_mineru(path))
+
     if file_type == "unknown":
         try:
             content = path.read_text(encoding="utf-8", errors="ignore")[:10000]
@@ -853,11 +903,11 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "file_processor",
-    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/compress/convert), PDFs (summarize/extract_text/to_word), Word docs & text files (summarize/fix/reformat/translate), CSV/Excel (analyze/stats/filter/sort/convert), JSON/XML (validate/format/analyze), code files (explain/review/fix/optimize/run/document/test), audio (transcribe/trim/convert/info), video (trim/extract_audio/extract_frame/compress/transcribe/info), archives (list/extract), presentations (summarize/extract_text). ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
+    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/convert), PDFs and Office documents (summarize/extract_text/to_word); use action 'mineru' to parse long/scanned PDFs and Office files locally into Markdown when MinerU is installed. MinerU is optional and is never silently replaced by cloud processing. Also supports Word/text, CSV/Excel, JSON/XML, code, audio, video, archives and presentations. ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Reads a local file and answers questions about it or summarises it. Put the path in 'path' and what is wanted in 'query'."
+        "Reads local files. For long/scanned PDFs or Office files, set action='mineru' to parse locally to Markdown when MinerU is installed; this never falls back to cloud parsing."
     ),
     "tier": "core",
     "parameters": {
@@ -869,7 +919,7 @@ TOOL = {
             },
             "action": {
                 "type": "STRING",
-                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | compress | convert | info\npdf: summarize | extract_text | to_word | info\ndocx/txt: summarize | fix | reformat | translate_hint | word_count | to_bullet\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
+                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | convert | info\npdf: summarize | extract_text | to_word | info | mineru\ndocx/txt: summarize | extract_text | fix | reformat | translate_hint | word_count | to_bullet\ndoc/ppt/xls and Office formats: mineru (local parse to Markdown)\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
             },
             "instruction": {
                 "type": "STRING",

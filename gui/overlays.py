@@ -1105,6 +1105,78 @@ class AudioDeviceOverlay(_HudOverlay):
             self.picked.emit()
 
 
+class _MemoryGraphView(QGraphicsView):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self.setBackgroundBrush(QColor(0, 6, 10))
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setMinimumHeight(300)
+        self.setStyleSheet(f"border: 1px solid {C.BORDER};")
+
+    def set_graph(self, nodes: list[dict], links: list[dict]) -> None:
+        self._scene.clear()
+        positions = {}
+        columns = 4
+        x_gap, y_gap = 250, 100
+        for index, node in enumerate(nodes):
+            x = (index % columns) * x_gap + 18
+            y = (index // columns) * y_gap + 22
+            positions[node["id"]] = (x, y)
+
+        edge_pen = QPen(QColor(C.BORDER_B), 1)
+        for edge in links:
+            first = positions.get(edge["source_id"])
+            second = positions.get(edge["target_id"])
+            if first and second:
+                line = self._scene.addLine(
+                    first[0], first[1], second[0], second[1], edge_pen)
+                line.setZValue(-1)
+
+        for node in nodes:
+            x, y = positions[node["id"]]
+            dot = self._scene.addEllipse(
+                x - 5, y - 5, 10, 10, QPen(QColor(C.PRI)), QBrush(QColor(C.PRI)))
+            dot.setToolTip(f"{node['category']}: {node['key']}\n{node['value']}")
+            preview = " ".join(node["value"].split())[:52]
+            label = self._scene.addText(
+                f"{node['category']} · {node['key'].replace('_', ' ')}: {preview}")
+            label.setDefaultTextColor(QColor(C.TEXT))
+            label.setFont(hud_font(7))
+            label.setTextWidth(205)
+            label.setPos(x + 12, y - 13)
+
+        rows = (len(nodes) + columns - 1) // columns
+        self._scene.setSceneRect(0, 0, columns * x_gap, max(100, rows * y_gap))
+        if nodes:
+            QTimer.singleShot(
+                0, lambda rect=self._scene.sceneRect():
+                self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio))
+        else:
+            message = self._scene.addText("No local memories yet.")
+            message.setDefaultTextColor(QColor(C.TEXT_MED))
+            message.setFont(hud_font(9))
+            message.setPos(20, 20)
+            self._scene.setSceneRect(0, 0, 320, 80)
+
+    def wheelEvent(self, event):
+        current = self.transform().m11()
+        delta = event.angleDelta().y()
+        if delta > 0 and current < 6:
+            self.scale(1.15, 1.15)
+            event.accept()
+        elif delta < 0 and current > 0.25:
+            self.scale(1 / 1.15, 1 / 1.15)
+            event.accept()
+        else:
+            event.ignore()
+
+
 class MemoryOverlay(_HudOverlay):
     """Everything JARVIS has stored about you, and when it learned it.
 
@@ -1209,25 +1281,35 @@ class MemoryOverlay(_HudOverlay):
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         self._lay.addWidget(sep)
 
+        from memory.memory_manager import memory_links_for_ui
         rows = all_entries_for_ui()
+        links = memory_links_for_ui()
 
-        cap = QLabel(f"{len(rows)} stored facts — newest first. "
-                     f"Nothing here is sent anywhere; it lives in "
-                     f"memory/long_term.json on this machine.")
+        cap = QLabel(
+            f"{len(rows)} local memories · {len(links)} associations. "
+            "The archive and similarity search run on this machine.")
         cap.setWordWrap(True)
         cap.setFont(hud_font(7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._lay.addWidget(cap)
 
+        tabs = QHBoxLayout()
+        tabs.setSpacing(5)
+        stack = QStackedWidget()
+        stack.setFixedHeight(360)
+
+        list_page = QWidget()
+        list_layout = QVBoxLayout(list_page)
+        list_layout.setContentsMargins(0, 0, 0, 0)
         if not rows:
             empty = QLabel("Nothing stored yet.")
             empty.setFont(hud_font(9))
             empty.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            self._lay.addWidget(empty)
+            list_layout.addWidget(empty)
         else:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
-            scroll.setFixedHeight(min(420, 34 * len(rows) + 10))
+            scroll.setFixedHeight(330)
             scroll.setStyleSheet(
                 f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; "
                 f"background: transparent; }}"
@@ -1246,7 +1328,8 @@ class MemoryOverlay(_HudOverlay):
                 txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
                 line.addWidget(txt, 1)
 
-                meta = QLabel(f"{r['category'][:4]} · {r['updated'] or '—'}")
+                updated = (r["updated"] or "—").replace("T", " ")[:16]
+                meta = QLabel(f"{r['category'][:4]} · {updated}")
                 meta.setFont(hud_font(7))
                 meta.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
                 line.addWidget(meta)
@@ -1262,7 +1345,8 @@ class MemoryOverlay(_HudOverlay):
                     QPushButton:hover {{ color: {C.RED}; border-color: {C.RED}; }}
                 """)
                 rm.clicked.connect(
-                    lambda _=False, c=r["category"], k=r["key"]: self._forget(c, k))
+                    lambda _=False, c=r["category"], k=r["key"], i=r["id"]:
+                    self._forget(c, k, i))
                 line.addWidget(rm)
 
                 holder = QWidget()
@@ -1271,7 +1355,35 @@ class MemoryOverlay(_HudOverlay):
 
             ilay.addStretch()
             scroll.setWidget(inner)
-            self._lay.addWidget(scroll)
+            list_layout.addWidget(scroll)
+
+        graph_page = QWidget()
+        graph_layout = QVBoxLayout(graph_page)
+        graph_layout.setContentsMargins(0, 0, 0, 0)
+        graph_hint = QLabel("SCROLL TO ZOOM · DRAG TO PAN")
+        graph_hint.setFont(hud_font(7))
+        graph_hint.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        graph_layout.addWidget(graph_hint)
+        graph = _MemoryGraphView()
+        graph.set_graph(rows, links)
+        graph_layout.addWidget(graph, 1)
+        stack.addWidget(list_page)
+        stack.addWidget(graph_page)
+
+        for label, page in (("LIST", 0), ("ASSOCIATIONS", 1)):
+            tab = QPushButton(label)
+            tab.setFixedHeight(24)
+            tab.setFont(hud_font(7, QFont.Weight.Bold))
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
+            tab.setStyleSheet(f"""
+                QPushButton {{ color: {C.TEXT_MED}; background: transparent;
+                    border: 1px solid {C.BORDER}; border-radius: 3px; }}
+                QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
+            """)
+            tab.clicked.connect(lambda _=False, index=page: stack.setCurrentIndex(index))
+            tabs.addWidget(tab)
+        self._lay.addLayout(tabs)
+        self._lay.addWidget(stack)
 
         close = QPushButton("CLOSE")
         close.setFixedHeight(30)
@@ -1291,9 +1403,13 @@ class MemoryOverlay(_HudOverlay):
         # got it right: _settle is idempotent.
         QTimer.singleShot(0, lambda g=before: self._settle(g))
 
-    def _forget(self, category: str, key: str):
-        from memory.memory_manager import forget
-        forget(key, category)
+    def _forget(self, category: str, key: str, node_id: str):
+        if category == "conversation":
+            from memory.memory_manager import forget_conversation
+            forget_conversation(node_id)
+        else:
+            from memory.memory_manager import forget
+            forget(key, category)
         # Rebuild on the NEXT event-loop turn, not inside this click handler.
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it

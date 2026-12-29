@@ -59,9 +59,6 @@ def _get_os() -> str:
     return _load_config().get("os_system", _platform_os()).lower()
 
 
-def _get_api_key() -> str:
-    return _load_config().get("gemini_api_key", "")
-
 _SAFE_SCREENSHOT_ROOTS = (
     Path.home(),
 )
@@ -461,13 +458,7 @@ def _close_app(app_name: str, confirmed_index: int | None = None) -> str:
 
 
 def _screen_find(description: str) -> tuple[int, int] | None:
-    api_key = _get_api_key()
-    if not api_key:
-        print("[ComputerControl] ⚠️ No API key for screen_find")
-        return None
-
     try:
-        from google import genai
         from google.genai import types as gtypes
 
         _require_pyautogui()

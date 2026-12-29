@@ -446,6 +446,97 @@ def test_audio():
           audio.to_float32(b"\x00\x01\x02").size == 1)
 
 
+async def test_gemini_voice_falls_back_to_piper():
+    from providers import audio
+    from providers.tts_gemini_piper import GeminiPiperTTS, _response_pcm
+
+    section("[Gemini voice] Speech falls back locally")
+
+    response = {"candidates": [{"content": {"parts": [{
+        "inline_data": {"mime_type": "audio/pcm;rate=24000",
+                        "data": b"\x00\x00" * 1600},
+    }]}}]}
+    pcm = _response_pcm(response)
+    check("Gemini PCM is read at the speaker rate", len(pcm) == 3200)
+
+    class LocalVoice:
+        def __init__(self):
+            self.spoken = []
+
+        async def speak(self, text, language=""):
+            self.spoken.append((text, language))
+            yield b"local-pcm"
+
+    tts = GeminiPiperTTS.__new__(GeminiPiperTTS)
+    tts.voice = "Kore"
+    tts._cloud_disabled = False
+    tts._fallback_reported = True
+    tts._local = LocalVoice()
+    attempts = []
+
+    def quota_error(text):
+        attempts.append(text)
+        raise RuntimeError("429 quota exhausted")
+
+    tts._synthesize = quota_error
+
+    async def collect():
+        return [chunk async for chunk in tts.speak("Private answer.", language="pt")]
+
+    first = await collect()
+    second = await collect()
+    check("quota failure speaks the same sentence with Piper",
+          first == [b"local-pcm"] and tts._local.spoken[0] ==
+          ("Private answer.", "pt"), repr(tts._local.spoken))
+    check("a failed Gemini voice is bypassed for later speech",
+          attempts == ["Private answer."] and second == [b"local-pcm"],
+          repr(attempts))
+
+    tts._cloud_disabled = False
+    tts._synthesize = lambda _text: b"\x00\x00" * 1600
+    before = len(tts._local.spoken)
+    cloud = await collect()
+    check("successful Gemini audio stays on the primary voice",
+          sum(map(len, cloud)) == 3200 and len(tts._local.spoken) == before)
+
+
+def test_local_pipeline_keeps_side_calls_local():
+    from unittest.mock import patch
+    from core import gemini
+
+    section("[Privacy] Local pipeline side calls")
+    provider_id = "openai_compat@ollama"
+    with patch("memory.config_manager.get_provider_mode", return_value="pipeline"), \
+            patch("memory.config_manager.get_pipeline", return_value={"llm": provider_id}), \
+            patch("memory.config_manager.get_provider_config", return_value={}), \
+            patch("providers.registry.catalog_entry", return_value={"local": True}):
+        check("the configured local pipeline model is selected for side calls",
+          gemini._local_pipeline_settings() == (True, provider_id))
+
+        calls = []
+
+        def local_call(model, contents, config, timeout_ms):
+            calls.append(model)
+            return type("Reply", (), {"text": "local result"})()
+
+        with patch.object(gemini, "_provider_call", side_effect=local_call), \
+                patch.object(gemini, "client",
+                             side_effect=AssertionError("cloud client was used")):
+            reply = gemini.call("private prompt", tier=gemini.FAST)
+        check("local side calls do not fall through to Gemini",
+              getattr(reply, "text", "") == "local result"
+              and calls == [gemini.PROVIDER_PREFIX + provider_id],
+              repr(calls))
+
+    with patch("memory.config_manager.get_provider_mode", return_value="pipeline"), \
+            patch("memory.config_manager.get_pipeline", return_value={}):
+        with patch.object(gemini, "client",
+                          side_effect=AssertionError("cloud client was used")):
+            reply = gemini.call("private prompt", tier=gemini.FAST)
+        check("a missing local model fails closed instead of going to Gemini",
+              reply is None)
+
+
 async def test_failures_name_the_part():
     """Three services can fail; the log has to say which, and where."""
     from providers.engine_pipeline import PipelineEngine
@@ -1083,6 +1174,8 @@ async def main() -> int:
     test_vision_is_asked_not_guessed()
     test_schema()
     test_audio()
+    await test_gemini_voice_falls_back_to_piper()
+    test_local_pipeline_keeps_side_calls_local()
     await test_failures_name_the_part()
     test_addresses()
     test_costs_nothing_when_unused()

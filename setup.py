@@ -4,7 +4,7 @@ MARK LIV — one-time setup.
 Installs the Python dependencies for THIS operating system only: the OS-specific
 packages in requirements.txt carry `sys_platform` markers, so a macOS or Linux
 user never pulls Windows-only libraries (and vice-versa). Then it fetches the
-Playwright browsers needed for web automation (current-OS builds only).
+local Whisper base model and Playwright browsers needed for web automation.
 
 Two things it deliberately does NOT install:
   * the optional local wake word ("Hey Jarvis") — one-click, opt-in, from
@@ -66,6 +66,24 @@ def _check_assets() -> None:
         )
 
 
+def _install_whisper_model() -> None:
+    """Fetch and verify the small local model used by file/media search."""
+    command = (
+        "from faster_whisper import WhisperModel; "
+        "WhisperModel('base', device='cpu', compute_type='int8', cpu_threads=2)"
+    )
+    try:
+        _run(
+            "Downloading/verifying the local Whisper base model (first setup only)…",
+            [sys.executable, "-c", command],
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        print(f"\n⚠️  The Whisper model was not ready ({exc}).")
+        print("    JARVIS still installs, but local transcription/search needs this model.")
+        print("    Retry with:")
+        print(f'    "{sys.executable}" -c "{command}"')
+
+
 def main() -> None:
     print(f"⚙  MARK LIV setup — detected OS: {OS or 'unknown'}, "
           f"Python {sys.version_info[0]}.{sys.version_info[1]}")
@@ -74,6 +92,8 @@ def main() -> None:
     # requirements.txt filters OS-specific extras by itself via pip markers.
     _run("Installing Python dependencies (OS-specific extras auto-filtered)…",
          [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+
+    _install_whisper_model()
 
     # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
     # (Safari automation additionally needs: python -m playwright install webkit)
