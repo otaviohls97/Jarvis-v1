@@ -33,6 +33,11 @@ from PyQt6.QtWidgets import (
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar, QSlider,
 )
 
+try:
+    from PyQt6 import QtWebEngineWidgets as _webengine_widgets
+except ImportError:
+    _webengine_widgets = None
+
 from gui.theme import (
     API_FILE,
     APP_PROTOCOL,
@@ -2979,7 +2984,8 @@ class MainWindow(QMainWindow):
     # ── Pop-ups: one at a time, always inside the window ─────────────────────
     _POPUP_TYPES = ("SetupOverlay", "CustomizeOverlay", "PluginManagerOverlay",
                     "AudioDeviceOverlay", "MemoryOverlay", "PluginSettingsOverlay",
-                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay")
+                    "RemoteKeyOverlay", "ProvidersOverlay", "AppearanceOverlay",
+                    "IntegrationsOverlay")
 
     def _popups(self) -> list:
         cw = self.centralWidget()
@@ -3085,6 +3091,20 @@ class MainWindow(QMainWindow):
     # ── Memory panel ─────────────────────────────────────────────────────────
 
     def _open_integrations(self):
+        if _webengine_widgets is None:
+            self._show_content("AGENTS & INTEGRATIONS",
+                               "WebEngine is unavailable. Run setup.py to install it.")
+            return
+        from gui.integrations_panel import IntegrationsOverlay
+        ov = getattr(self, "_integrations_overlay", None)
+        if ov is None:
+            ov = IntegrationsOverlay(parent=self.centralWidget(),
+                                     on_status=self._integration_status)
+            self._integrations_overlay = ov
+        self._show_popup(ov, 1100, 700)
+
+    def _integration_status(self):
+        self._integrations_overlay._do_close()
         self._show_content("AGENTS & INTEGRATIONS", "Checking n8n status…")
 
         def work():

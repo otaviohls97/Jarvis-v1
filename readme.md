@@ -300,6 +300,19 @@ information to a cloud provider. Web-enabled profiles do not get memory access.
 
 ### Local n8n webhooks
 
+The **AGENTS & INTEGRATIONS** panel embeds local web interfaces for n8n,
+Chatwoot, Postiz, OpenClaw, GPT Researcher and MoneyPrinterTurbo. Enter each
+service's local URL and select OPEN. Each service gets a separate browser
+profile. Browser URL requests to other origins are blocked, so external login
+pop-ups, remote fonts and other external resources may not work inside the
+panel. This filter is not a network firewall. The services themselves can
+still access the internet according to their own
+settings, and JARVIS cannot enforce financial approval on actions performed
+directly through those services or their automations. Opening a panel does not
+install or integrate its service; HotClip and the command-line/library projects
+do not yet have embedded interfaces. Chatwoot and GPT Researcher both default
+to port 3000, so configure different host ports if running them together.
+
 On Windows, `python setup.py` attempts to download and start the pinned n8n
 container. Docker Desktop with WSL 2 must already be installed and running;
 its installation or licensing may require separate user action. The service

@@ -1,0 +1,150 @@
+"""Embedded local web interfaces, with a separate browser profile per service."""
+from __future__ import annotations
+
+from PyQt6.QtCore import QUrl
+from PyQt6.QtWebEngineCore import (
+    QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor,
+)
+from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+
+from core.integration_ui import WEB_SERVICES, allowed_request, local_origin
+from gui.style import btn_css, px_font
+from gui.theme import C
+from memory.config_manager import load_api_keys, update_config
+
+
+class _LocalOnly(QWebEngineUrlRequestInterceptor):
+    def __init__(self, origin, parent):
+        super().__init__(parent)
+        self.origin = origin
+
+    def interceptRequest(self, info):
+        if not allowed_request(self.origin, info.requestUrl().toString()):
+            info.block(True)
+
+
+class IntegrationsOverlay(QWidget):
+    def __init__(self, parent=None, on_status=None):
+        super().__init__(parent)
+        self.setStyleSheet(f"background: {C.BG}; color: {C.TEXT};")
+        self._profiles = {}
+        self._interceptors = {}
+        self._views = {}
+        self._url_map = load_api_keys().get("integration_ui_urls") or {}
+        if not isinstance(self._url_map, dict):
+            self._url_map = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        header = QHBoxLayout()
+        title = QLabel("AGENTS & INTEGRATIONS")
+        title.setFont(px_font(14))
+        header.addWidget(title)
+        header.addStretch()
+        if on_status:
+            status = QPushButton("STATUS")
+            status.setStyleSheet(btn_css("dim"))
+            status.clicked.connect(on_status)
+            header.addWidget(status)
+        close = QPushButton("CLOSE")
+        close.setStyleSheet(btn_css("dim"))
+        close.clicked.connect(self._do_close)
+        header.addWidget(close)
+        layout.addLayout(header)
+
+        row = QHBoxLayout()
+        self._service = QComboBox()
+        for key, (title, _) in WEB_SERVICES.items():
+            self._service.addItem(title, key)
+        self._service.currentIndexChanged.connect(self._select)
+        row.addWidget(self._service)
+        self._address = QLineEdit()
+        self._address.setPlaceholderText("Local service URL")
+        row.addWidget(self._address, 1)
+        open_button = QPushButton("OPEN")
+        open_button.setStyleSheet(btn_css("primary"))
+        open_button.clicked.connect(self._open)
+        row.addWidget(open_button)
+        layout.addLayout(row)
+        warning = QLabel(
+            "Services must be installed separately. External sign-in is blocked. "
+            "JARVIS cannot enforce financial approval on actions in these panels.")
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+        self._notice = QLabel("Enter a local service URL and select OPEN.")
+        self._notice.setWordWrap(True)
+        layout.addWidget(self._notice)
+        self._view_layout = QVBoxLayout()
+        layout.addLayout(self._view_layout, 1)
+        self._current_view = None
+        self._select()
+
+    def _select(self, *_args):
+        key = self._service.currentData()
+        self._address.setText(str(self._url_map.get(key) or WEB_SERVICES[key][1]))
+        if self._current_view:
+            self._current_view.hide()
+        self._current_view = self._views.get(key)
+        if self._current_view:
+            self._current_view.show()
+        self._notice.setText("Select OPEN to load or reload this local panel.")
+
+    def _open(self):
+        key = self._service.currentData()
+        address = self._address.text().strip()
+        try:
+            origin = local_origin(address)
+        except ValueError as exc:
+            self._notice.setText(str(exc))
+            return
+        urls = dict(self._url_map)
+        urls[key] = address
+        try:
+            update_config(integration_ui_urls=urls)
+        except (OSError, ValueError, TypeError) as exc:
+            self._notice.setText(f"Could not save the local URL: {exc}")
+            return
+        self._url_map = urls
+        if key not in self._views:
+            view = QWebEngineView(self)
+            profile = QWebEngineProfile(f"jarvis_{key}", self)
+            interceptor = _LocalOnly(origin, profile)
+            profile.setUrlRequestInterceptor(interceptor)
+            page = QWebEnginePage(profile, view)
+            page.settings().setAttribute(
+                QWebEngineSettings.WebAttribute.WebRTCPublicInterfacesOnly, True)
+            page.featurePermissionRequested.connect(
+                lambda security_origin, feature, p=page:
+                p.setFeaturePermission(security_origin, feature,
+                                       QWebEnginePage.PermissionPolicy.PermissionDeniedByUser))
+            view.setPage(page)
+            view.loadFinished.connect(self._loaded)
+            self._view_layout.addWidget(view)
+            self._profiles[key] = profile
+            self._interceptors[key] = interceptor
+            self._views[key] = view
+        else:
+            self._views[key].stop()
+            self._views[key].setUrl(QUrl("about:blank"))
+            self._interceptors[key].origin = origin
+        if self._current_view and self._current_view is not self._views[key]:
+            self._current_view.hide()
+        self._current_view = self._views[key]
+        self._current_view.show()
+        self._notice.setText("Opening local panel. External pages and resources are blocked.")
+        self._current_view.setUrl(QUrl(address))
+
+    def _loaded(self, ok):
+        if (self.sender() is self._current_view
+                and self._current_view.url().toString() != "about:blank"):
+            self._notice.setText(
+                "Local panel open. External pages and resources are blocked."
+                if ok else "Panel unavailable. Check that the local service is running and the URL is correct.")
+
+    def _do_close(self):
+        for view in self._views.values():
+            view.stop()
+            view.setUrl(QUrl("about:blank"))
+        self._notice.setText("Select OPEN to load or reload this local panel.")
+        self.hide()
