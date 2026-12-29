@@ -298,6 +298,37 @@ memory; profiles do not yet have separate memories. Model requests use the
 configured provider and fallback ladder, which can send task text and recalled
 information to a cloud provider. Web-enabled profiles do not get memory access.
 
+### Local n8n webhooks
+
+JARVIS can request configured n8n production webhooks. Install and start n8n
+separately, create and activate a workflow with a POST Webhook trigger, and
+configure its production path using the configuration manager:
+
+```python
+from memory.config_manager import update_config
+
+update_config(n8n={
+    "base_url": "http://127.0.0.1:5678",
+    "workflows": {"example": "/webhook/example"},
+})
+```
+
+For a webhook configured with Bearer authentication, add `bearer_token` to
+that `n8n` object. Keep the token and the configuration file private. Calling
+`update_config(n8n=...)` replaces the entire n8n object, not just one workflow.
+Only loopback addresses and explicitly configured paths are accepted; redirects
+and proxy environment settings are disabled. The model cannot add workflows
+or choose an arbitrary URL. Requests and their complete JSON payload require
+confirmation on the desktop HUD, including non-financial workflows, because the
+contents of an n8n workflow cannot be safely classified by JARVIS. A successful
+webhook response does not establish that the workflow finished. On a timeout,
+check n8n's execution history before retrying. Payloads are limited to 400
+characters so they can be reviewed in the confirmation banner.
+
+This is not installation or startup of n8n, nor integration with any other
+external project. n8n must be secured separately, particularly its editor and
+webhooks. Do not expose it to untrusted networks.
+
 **What a background agent may never do**, enforced in code rather than asked for in a prompt:
 
 * It never gets a tool that acts — no apps, no messages, no settings, no files outside its own task folder.
