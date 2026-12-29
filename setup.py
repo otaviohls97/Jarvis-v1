@@ -161,7 +161,7 @@ def main() -> None:
     else:
         print("\n⚠️ Setup completed with missing components. See the messages above.")
     if OS == "Windows":
-        print("   Other requested agent platforms and WhatsApp integration are not installed yet.")
+        print("   Other requested agent platforms and WhatsApp are not integrated yet.")
     print("   1) Launch it:  python main.py")
     print("   2) Paste your free Gemini API key when the setup screen appears.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")
