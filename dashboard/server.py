@@ -1112,6 +1112,16 @@ class DashboardServer:
                         pass
                     return JSONResponse({"error": str(exc)}, status_code=500)
 
+                try:
+                    from actions import _document_memory
+                    loop = asyncio.get_running_loop()
+                    def document_log(text):
+                        print(text)
+                        loop.call_soon_threadsafe(
+                            lambda: asyncio.create_task(self.broadcast({"type": "sys", "text": text})))
+                    _document_memory.schedule(dest, document_log)
+                except Exception as exc:
+                    print(f"[Memory] Document memory unavailable ({exc})")
                 asyncio.create_task(self.broadcast({
                     "type": "file_received",
                     "name": dest.name,

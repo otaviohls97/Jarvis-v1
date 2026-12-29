@@ -90,7 +90,7 @@ def _notify(event: str, task: dict | None, text: str) -> None:
         _call("show_content", "BACKGROUND TASK", body[:4000])
         from core.agent_controls import settings as agent_settings
         voice_config = agent_settings(task.get("agent", ""))
-        if deliver == "voice" and voice_config["voice"]:
+        if deliver == "voice" and task.get("origin") != "telegram" and voice_config["voice"]:
             if voice_config["piper_voice"]:
                 _call("speak_agent", task.get("agent") or "general",
                       (task.get("result") or "")[:500], voice_config["piper_voice"],
@@ -107,7 +107,7 @@ def _notify(event: str, task: dict | None, text: str) -> None:
     elif event == "failed":
         _call("write_log", f"ERR: Background task failed — {title}: {(task.get('error') or '')[:160]}")
         from core.agent_controls import settings as agent_settings
-        if (deliver != "silent" and task.get("origin") != "telegram"
+        if (deliver == "voice" and task.get("origin") != "telegram"
                 and agent_settings(task.get("agent", ""))["voice"]):
             _call("request_say",
                   f"[BACKGROUND TASK FAILED] The background task '{title[:120]}' could not finish: "

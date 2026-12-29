@@ -108,6 +108,14 @@ def _sync_associative_memory(memory: dict) -> None:
             date = str(entry.get("date", ""))
             suffix = hashlib.sha256(summary.encode("utf-8")).hexdigest()[:10]
             facts.append(("session_summary", f"{date}-{suffix}", summary, date))
+    try:
+        from actions import _document_memory
+        if _document_memory.has_documents():
+            facts.append(("document_index", "local_files",
+                          "Previously read documents can be searched with recall_memory.",
+                          "2000-01-01"))
+    except Exception:
+        pass
     associative_memory.replace_facts(facts)
 
 
@@ -375,9 +383,6 @@ def search_memory(query: str, limit: int = 8) -> str:
 
     _sync_associative_memory(load_memory())
     rows = associative_memory.search(query, limit=max(1, limit) + 1)
-    if not rows:
-        return (f"Nothing stored about '{query}'." if query
-                else "I have not stored anything about this person yet.")
     more = len(rows) > max(1, limit)
     rows = rows[:max(1, limit)]
     lines = []
@@ -390,7 +395,18 @@ def search_memory(query: str, limit: int = 8) -> str:
              else "Everything currently stored:")
     if more:
         lines.append("More matches are stored; narrow the query to continue.")
-    return head + "\n" + "\n".join(lines)
+    result = head + "\n" + "\n".join(lines) if rows else (
+        f"Nothing stored about '{query}'." if query else
+        "I have not stored anything about this person yet.")
+    if query:
+        try:
+            from actions import _document_memory
+            excerpts = _document_memory.search(query, limit=limit)
+            if excerpts.startswith("Remembered document excerpts"):
+                result += "\n" + untrusted("remembered-document", excerpts)
+        except Exception:
+            pass
+    return result
 
 
 def all_entries_for_ui() -> list[dict]:

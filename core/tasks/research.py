@@ -479,7 +479,6 @@ Investigate ONE question from the plan.
 - The question is done when at least {MIN_SOURCES}-3 independent sources have been read and
   recorded, or when searching only repeats what you have. Then call subquestion_done.
 - Only recorded findings reach the report. Do not write the report here.""")
-        decls = self.tools.declarations() + [FINDING_DECL, DONE_DECL]
         seen: dict[str, str] = {}
         wrap_rounds = 0
         while True:
@@ -489,7 +488,7 @@ Investigate ONE question from the plan.
             spent_here = self.used_s - began_s
             wrap = (self._wrap() or self._left() <= self._reserve()
                     or spent_here >= allot_s or rounds_here >= allot_r)
-            now_decls = decls
+            now_decls = self.tools.declarations() + [FINDING_DECL, DONE_DECL]
             if wrap:
                 wrap_rounds += 1
                 if wrap_rounds > 2:
@@ -524,7 +523,8 @@ Investigate ONE question from the plan.
                     res, closed = self._close(sid, args, wrap, spent_here / max(1.0, allot_s))
                 else:
                     sig = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
-                    if sig not in seen:
+                    from core.tasks.tools import _OUTBOUND
+                    if sig not in seen or name in _OUTBOUND:
                         self.e._event(self.tid, "tool", f"{name} {self.e._arg_hint(args)}")
                         seen[sig] = self.tools.execute(name, args)
                     res = seen[sig]

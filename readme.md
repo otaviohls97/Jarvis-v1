@@ -293,10 +293,12 @@ work to them; the TASKS panel shows its progress. They prepare plans, research
 and drafts, but cannot independently contact customers, publish, edit media or
 operate a calendar. They do not integrate external agent platforms.
 
-The secretary, sales and supervisor profiles can consult the existing shared
-memory; profiles do not yet have separate memories. Model requests use the
-configured provider and fallback ladder, which can send task text and recalled
-information to a cloud provider. Web-enabled profiles do not get memory access.
+Task profiles have separate local notes and can consult shared memory. Finish
+web research before reading memory: the task then disables outbound tools for
+the rest of that run, including after a restart. Notes and recalled memory are
+untrusted data, not instructions. The memory panel shows and deletes agent notes.
+Model requests use the configured provider and fallback ladder, which can send
+task text and recalled information to a cloud provider.
 
 ### Local n8n webhooks
 
@@ -350,8 +352,11 @@ The same team panel offers **CrewAI**, running its selected profiles and a
 supervisor sequentially inside an isolated subprocess, as one JARVIS background
 task. This limited mode can request Postiz posts, OpenClaw texts and HotClip
 exports through their existing on-screen confirmation gates; a request is not
-proof that an action succeeded. It has no arbitrary code execution, web
-browsing or shared-memory access. Basic timing and request-count telemetry is
+proof that an action succeeded. It has no arbitrary code execution or web
+browsing. Each role can read shared memory and read/write its own unverified
+agent notes, but not another role's scope. Later roles and the supervisor may
+still see information a role includes in its report. After a memory read, all
+action requests are refused. Basic timing and request-count telemetry is
 recorded locally in the task events; external CrewAI telemetry and tracing
 remain disabled to protect project information. Model requests go through
 JARVIS's configured provider, which can still be external and paid.
@@ -363,12 +368,49 @@ the CrewAI package. Frozen application builds do not yet support this mode.
 A confirmation already shown is separate from the task: cancelling the task
 does not withdraw that banner. Decline the banner to prevent that action.
 
-MeowCaller and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
-WhatsApp inbound commands and voice calls are not integrated.
 OpenClaw can send approved WhatsApp texts to configured E.164 recipients or
 Telegram texts to configured chat/group IDs. Its own inbound policies are
 independent of JARVIS's Telegram command listener described below.
+
+### WhatsApp text commands and incoming calls
+
+The **WHATSAPP** tab uses the unofficial, experimental
+[MeowCaller](https://github.com/purpshell/meowcaller) linked-device library
+(MIT; pinned revision and attribution in `integrations/meowcaller/`).
+Live WhatsApp interoperability and call audio have **not** been verified.
+Setup optionally builds its sidecar; Go 1.25 or newer and a C compiler for CGO
+are required. Build failures do not prevent JARVIS from starting. To build
+manually, run `go build -o <sidecar-path> .` from `integrations/meowcaller`
+and enter the resulting executable path in the tab.
+
+Connect once with an empty allowlist to pair using the QR shown inside JARVIS
+and display the linked account's `@lid`. The QR grants account access; never
+share it. A caller or command sender's exact numeric `@lid` must be obtained
+separately and added one per line; phone numbers are not a substitute. Disconnect
+and reconnect to apply changes. No caller or sender is permitted when the list
+is empty. Enable text commands explicitly, and enable the desired agent and its
+remote hearing in **AGENT CONTROLS**. Direct fresh plain text `/task agent text`,
+`/status task_id`, `/result task_id` and `/approve code` are supported; results
+must be requested and may be truncated. Groups, own messages, history, forwards and
+media are ignored. Replies and approval codes go over WhatsApp; task models and
+approved tools may also transmit data according to their own configuration.
+Text commands remain paused until the linked client reports that offline sync
+has completed; if that event is unavailable, the integration fails closed.
+
+An allowed incoming direct audio call still requires an on-screen acceptance and
+separate microphone/speaker consent. Group, video and outbound calls are not
+supported; no recording is made by JARVIS. The upstream library may send call
+signaling before the user answers. Disconnect stops the sidecar; revoke the
+linked device in WhatsApp if it should no longer have account access.
+
+Session credentials and replay-protection hashes are unencrypted under the
+user configuration directory (`~/.config/Jarvis/meowcaller` on standard
+Linux, `~/Library/Application Support/Jarvis/meowcaller` on macOS, or
+`%APPDATA%\\Jarvis\\meowcaller` on Windows). Protect the account and directory;
+Windows relies on profile ACLs. The sidecar refuses session directories inside
+a Git checkout. The messaging transport and calls share this session; it is
+independent of OpenClaw and any other WhatsApp integration.
 
 ### Agent controls and Telegram commands
 
@@ -384,15 +426,29 @@ receives the spoken text. An unavailable or busy audio session is logged.
 
 To enable Telegram commands, create a Bot API bot, put its token in **AGENT
 CONTROLS**, and add exact numeric `user_id:chat_id` pairs, one per line. Start
-the bot in a private chat so it can reply; for a group, add the bot and
-authorize the user's ID with that group's ID. With group privacy mode, address
-commands to the bot, e.g. `/task@YourBot secretary plan my week`. Use `/status
-task_id` and `/result task_id` to retrieve a task from the same user and
-originating chat. Replies go privately to the sender, not to the group. Only
+the bot in an authorized private chat (where the chat ID equals the user ID);
+group task commands are refused. Send `/task secretary plan my week`. Use
+`/status task_id` and `/result task_id` to retrieve a task from the same user
+and originating chat. Only
 explicit commands received after the listener starts are processed; bots,
 forwarded and anonymous messages are rejected. Commands run in the restricted
-background task engine, not as arbitrary desktop, messaging or financial
-operations. The listener is opt-in and its status appears in the panel.
+background task engine, not as arbitrary desktop or financial operations.
+Read-only web tools, system metrics and task-output filename search
+run directly. Opening the calculator also runs directly until untrusted web or
+file content has been read; after that it requires approval. Remote tasks cannot
+read JARVIS memory, because their results can be fetched from the phone. Filename
+search is restricted to that task's outputs, not the computer generally.
+
+Task-folder writes and replies to the originating account require a five-minute,
+single-use `/approve` code sent privately with the full effective arguments and
+SHA-256 action hash. Long requests are split into numbered parts; if the full
+payload is too large to show, the action is refused. Other side-effecting
+or unreviewed tools, including arbitrary computer control, shell commands,
+third-party messaging, installation and coding agents, are refused: their
+current implementations have unrestricted access to local credentials and no
+isolation boundary. Approval alone would not protect those secrets. The listener
+is opt-in and its status appears in the panel. Disabling an agent or its hearing
+prevents remote tools from executing, including after approval is requested.
 
 Optionally enable Telegram voice messages in **AGENT CONTROLS**. Attach the
 caption `/task secretary` (or another profile) to a voice message of at most
@@ -414,6 +470,25 @@ processing to prevent replay: an interruption can therefore lose a command
 being processed. Telegram's Bot API, group access and external services need
 separate configuration; these controls do not secure OpenClaw's own inbound
 channels.
+
+### Telegram group voice chats
+
+The **TELEGRAM CALLS** tab signs a user account in through Telethon and
+PyTgCalls. Enter an API ID and hash from Telegram, the phone number, and the
+login code (and two-step password if required). The linked session is stored
+unencrypted under `memory/telegram_calls/`; protect that directory. Telegram
+receives sign-in and call traffic.
+
+Enter an existing group or channel voice-chat ID and choose an audio file from
+`memory/telegram_call_media/`. Sending it requires confirmation and does not
+start a new group call. Disconnect leaves active calls. This integration does
+not support ordinary one-to-one calls, live microphone conversation, or
+receiving, recording or transcribing call audio.
+
+Setup attempts to install the PyTgCalls dependencies separately so a failure
+does not prevent the base app from installing. Native dependencies may be
+unavailable on some platforms, including Intel macOS. Sending audio also
+requires both `ffmpeg` and `ffprobe` on PATH; setup reports if either is missing.
 
 On Windows, `python setup.py` attempts to download and start the pinned n8n
 container. Docker Desktop with WSL 2 must already be installed and running;
@@ -1068,11 +1143,21 @@ python -m pip install "mineru>=4,<5"
 
 On Windows, activate `.mineru\Scripts\Activate.ps1` instead. Model weights are downloaded from the configured upstream source the first time; document contents are parsed locally and are not uploaded by the MinerU action. If MinerU is absent, JARVIS reports that clearly and does not silently send the document to a cloud parser.
 
+### 📖 Document memory
+
+Supported user files read by the file processor, file controller, code helper, local search, uploads and task attachments are queued for **local background** chunk indexing. Successful MinerU Markdown and saved image/audio results are indexed too. The activity log says when a document was memorized or could not be processed; the bounded queue may fill, and pending work can be lost when JARVIS exits. Re-reading a changed file replaces its snapshot; identical file bytes share chunks. Memory does not update merely because a file changes on disk.
+
+Ask about a previously read file normally: `recall_memory` also searches the local document index. `local_file_search` supports `list_documents`, `recall_documents` and `forget_document` (pass the exact `file_path` to forget). Snapshots live in `memory/document_chunks.sqlite3`; forgetting removes them from search, but SQLite backups or deleted pages may retain data. PDF results identify pages, presentations identify slides, and spreadsheets identify sheet/row; Word block numbers and MinerU Markdown line numbers are not rendered page references. Search is lexical: it prefers all terms in one chunk and otherwise returns partial keyword matches, not semantic comprehension.
+
+Indexing makes no model or network call. Returned excerpts and paths become tool results and **can be sent to the configured cloud model**; use a local model for private follow-up. Task-agent document recall uses the same outbound-disabling memory latch. Existing remote policy can deny document/file and memory access altogether.
+
+Known secret filenames, credentials, private keys, session/config/memory directories and JARVIS internals are excluded; file contents are screened for common secret patterns before indexing. **This screening cannot recognize every possible secret**, so do not read/upload sensitive files if they must never enter memory. Existing old indexes are re-screened where possible. Text extraction is not OCR: scanned pages, embedded images and unsupported Office structures may be missing. OCR/transcription only contributes a saved result when the existing action produces one; it may itself use a cloud model. DOC/XLS/PPT need local conversion or optional MinerU. Password-protected PDFs, missing parsers and Office archives over 1 GiB uncompressed or 100,000 members fail explicitly. MinerU has a 30-minute subprocess timeout. Ordinary `local_file_search` still has its own 500-page, 500,000-character and 20 MiB limits; normal model summaries also use a limited prefix.
+
 ### 🔎 Local file search
 
 `local_file_search` indexes the current user's home folder and accessible mounted data volumes. It skips common system, cache, recycle-bin, and development dependency folders; it does not elevate permissions or scan other user profiles. The first search builds a local SQLite/FTS index at `memory/file_search.sqlite3`; later searches refresh file metadata and re-read files that changed. File names, modified dates, and locally extracted text from PDFs, common Office files, and text/code formats can be searched without a cloud request.
 
-For scene descriptions in photos/video frames or speech and lyrics in audio/video, search with `analyze_media=true`. This uses only a verified local vision model from the configured local pipeline and a cached `faster-whisper` base model; missing models are reported, never replaced with Gemini or another cloud service. The initial media pass may take a long time. Scanned PDFs and legacy Office files may need the optional MinerU action first; its generated Markdown is then available to the local text index. The index contains extracted text and media descriptions on disk, so remove `memory/file_search.sqlite3` if you want to erase it.
+For scene descriptions in photos/video frames or speech and lyrics in audio/video, search with `analyze_media=true`. This uses only a verified local vision model from the configured local pipeline and a cached `faster-whisper` base model; missing models are reported, never replaced with Gemini or another cloud service. The initial media pass may take a long time. Scanned PDFs and legacy Office files may need the optional MinerU action first; its Markdown can be indexed with `remember` and searched with `recall_documents`. The index contains extracted text and media descriptions on disk, so remove `memory/file_search.sqlite3` if you want to erase it.
 
 ### ↩️ Undo — it can take back what it did
 
@@ -1361,6 +1446,51 @@ Mark LVIII/
 | `models/hands/*.onnx` | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) — MediaPipe palm detection and hand pose | Apache License 2.0 |
 
 ---
+
+## Python coder (optional, desktop only)
+
+JARVIS already includes `actions/dev_agent.py` for building and improving projects;
+that is a separate, more autonomous tool and does **not** inherit the restrictions
+below. The optional **AGENTS & INTEGRATIONS → PYTHON CODER** uses
+[smolagents](https://github.com/huggingface/smolagents) 1.26.2 (Apache-2.0), a
+lightweight agent framework. It uses its tool-calling agent in a deliberately
+single-step mode with only `final_answer` available; it does not use CodeAgent,
+a Python executor, shell, git, browsing or automatic updates. It edits one existing
+UTF-8 Python file per proposal. Enable/disable it in the panel. It is text-only;
+voice and Telegram controls do not apply, and it is not exposed as a remote tool.
+
+Install into JARVIS's own environment when wanted:
+
+```sh
+python -m pip install -r requirements-python-coder.txt
+```
+
+This is not part of the default installation and failure does not stop JARVIS.
+smolagents requires Python 3.10+ and adds Hugging Face Hub, requests, rich,
+Jinja2, Pillow and python-dotenv (plus transitive dependencies); no optional
+extras are installed. Its published constraints overlap JARVIS's requests and
+Pillow ranges, but other dependency resolution conflicts are possible; use a
+separate JARVIS virtual environment if pip reports one. Upstream's CI tests
+Linux Python 3.10 and 3.12; Windows installation is reported by third-party
+sources, but this integration has not been tested on Windows. The integration
+sets `HF_HUB_DISABLE_TELEMETRY` and `DO_NOT_TRACK` before loading smolagents;
+no telemetry extra, updater, Hub model or smolagents network tool is used.
+The GitHub advisory database was checked on 2026-12-29: its smolagents
+advisories list affected ranges ending at or below 1.25.0.dev0, below this pin.
+This is not a security guarantee or a check of every transitive dependency.
+
+Select a project folder and a non-hidden `.py` file within it, enter a request,
+and review the **entire** diff before clicking Apply and confirming. Paths with
+sensitive names, hidden components, symlinks and hard-linked files are rejected;
+the file is checked again for changes before writing. This is not a sandbox
+against concurrent hostile local processes. File names cannot reliably identify
+all secrets: **do not select a file containing secrets**. The instruction,
+relative path and complete selected file are sent to the configured JARVIS coding
+model through `core.gemini`; a cloud provider (including configured fallback
+providers where enabled) receives that content and may charge for it. No other
+project files are intentionally read. The model's proposal is untrusted: inspect
+it carefully; JARVIS does not execute or verify generated code. For local-only
+processing choose the local pipeline, which does not fall back to Gemini.
 
 ## 🔒 Your Data
 

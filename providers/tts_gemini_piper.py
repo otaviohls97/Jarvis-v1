@@ -71,14 +71,18 @@ class GeminiPiperTTS:
         self._client = None
         self._types = None
         if key:
-            from google import genai
-            from google.genai import types
+            try:
+                from google import genai
+                from google.genai import types
 
-            self._client = genai.Client(
-                api_key=key,
-                http_options={"timeout": 8_000},
-            )
-            self._types = types
+                self._client = genai.Client(
+                    api_key=key,
+                    http_options={"timeout": 8_000},
+                )
+                self._types = types
+            except Exception:
+                self._cloud_disabled = True
+                self._report_fallback("client initialization failed")
 
         self._local = PiperTTS({
             "voice": str(cfg.get("fallback_voice") or DEFAULT_LOCAL_VOICE).strip(),
@@ -139,9 +143,9 @@ class GeminiPiperTTS:
                     continue
                 except asyncio.CancelledError:
                     raise
-                except Exception as exc:
+                except Exception:
                     self._cloud_disabled = True
-                    self._report_fallback(str(exc))
+                    self._report_fallback("synthesis failed")
 
             async for piece in self._local.speak(sentence, language=language):
                 yield piece

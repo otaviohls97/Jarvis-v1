@@ -7,7 +7,7 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
+    QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
@@ -68,6 +68,16 @@ class IntegrationsOverlay(QWidget):
         from gui.agent_control_panel import AgentControlPanel
         self._agent_controls = AgentControlPanel(self)
         self._tabs.addTab(self._agent_controls, "AGENT CONTROLS")
+        from gui.python_coder_panel import PythonCoderPanel
+        self._python_coder = PythonCoderPanel(self)
+        self._tabs.addTab(self._python_coder, "PYTHON CODER")
+        from gui.telegram_calls_panel import TelegramCallsPanel
+        self._telegram_calls = TelegramCallsPanel(self)
+        self._tabs.addTab(self._telegram_calls, "TELEGRAM CALLS")
+        QApplication.instance().aboutToQuit.connect(self._telegram_calls.shutdown)
+        from gui.meowcaller_panel import MeowCallerCallsPanel
+        self._whatsapp = MeowCallerCallsPanel(self)
+        self._tabs.addTab(self._whatsapp, "WHATSAPP")
 
         row = QHBoxLayout()
         self._service = QComboBox()

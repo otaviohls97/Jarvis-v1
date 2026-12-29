@@ -27,12 +27,28 @@ class WhisperSetupTests(unittest.TestCase):
         with patch.object(setup, "OS", "Windows"), \
              patch.object(setup, "_check_python"), patch.object(setup, "_run"), \
              patch.object(setup, "_install_whisper_model", return_value=True), \
+             patch.object(setup, "_install_telegram_calls", return_value=True), \
              patch.object(setup, "_check_assets"), \
              patch.object(setup, "_install_n8n", return_value=False), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             setup.main()
         self.assertIn("missing components", output.getvalue())
-        self.assertIn("WhatsApp groups and voice are not integrated", output.getvalue())
+        self.assertIn("WhatsApp group and outbound calls are not integrated", output.getvalue())
+
+    def test_telegram_dependencies_are_attempted_and_missing_media_tools_reported(self):
+        with patch.object(setup, "_run") as run, \
+             patch.object(setup.shutil, "which", return_value=None), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(setup._install_telegram_calls())
+        self.assertIn("requirements-telegram-calls.txt", run.call_args.args[1][-1])
+        self.assertIn("ffprobe", output.getvalue())
+
+    def test_telegram_install_failure_does_not_abort_setup(self):
+        with patch.object(setup, "_run",
+                          side_effect=subprocess.CalledProcessError(1, "pip")), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(setup._install_telegram_calls())
+        self.assertIn("rest of JARVIS can still run", output.getvalue())
 
 
 if __name__ == "__main__":

@@ -9,11 +9,11 @@ TOKEN = "123456:" + "a" * 25
 CONFIG = {
     "enabled": True,
     "bot_token": TOKEN,
-    "authorized_pairs": [{"user_id": "123", "chat_id": "-456"}],
+    "authorized_pairs": [{"user_id": "123", "chat_id": "123"}],
 }
 
 
-def message(text="/task secretary Plan my week", user=123, chat=-456, date=101, **fields):
+def message(text="/task secretary Plan my week", user=123, chat=123, date=101, **fields):
     return {"message": {"from": {"id": user, "is_bot": False},
                         "chat": {"id": chat}, "date": date, "text": text, **fields}}
 
@@ -24,7 +24,7 @@ class TelegramCommandsTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.engine = Mock()
         self.engine.start.return_value = {"id": "t0101abcdef"}
-        self.listener = TelegramListener(TOKEN, {(123, -456)}, self.engine, None,
+        self.listener = TelegramListener(TOKEN, {(123, 123)}, self.engine, None,
                                          Path(self.tmp.name) / "cursor.sqlite3")
         self.listener.since = 100
         self.listener.username = "jarvistestbot"
@@ -40,7 +40,7 @@ class TelegramCommandsTests(unittest.TestCase):
                        message(forward_origin={"type": "user"}),
                        message(sender_chat={"id": -456}),
                        {"message": {"from": {"id": 123, "is_bot": True},
-                                    "chat": {"id": -456}, "date": 101,
+                                    "chat": {"id": 123}, "date": 101,
                                     "text": "/task secretary Hello"}}):
             self.process(update)
         self.engine.start.assert_not_called()
@@ -52,21 +52,33 @@ class TelegramCommandsTests(unittest.TestCase):
         self.assertEqual(args, ("Plan my week",))
         self.assertEqual(kwargs["agent"], "secretary")
         self.assertEqual(kwargs["origin"], "telegram")
-        self.assertEqual(kwargs["extra"], {"telegram_user_id": 123, "telegram_chat_id": -456})
+        self.assertEqual(kwargs["extra"], {"telegram_user_id": 123, "telegram_chat_id": 123})
         self.assertEqual(self.listener._send_private.call_args.args[0], 123)
         self.process(message("/task@anotherbot secretary Ignore"))
         self.engine.start.assert_called_once()
 
     def test_revocation_and_agent_hearing_disable_are_enforced(self):
         self.process(message(), {**CONFIG, "enabled": False})
-        self.process(message(), {**CONFIG, "authorized_pairs": [{"user_id": "123", "chat_id": "123"}]})
+        self.process(message(), {**CONFIG, "authorized_pairs": [{"user_id": "123", "chat_id": "124"}]})
         self.process(message(), agent_cfg={"agent_controls": {"secretary": {"hearing": False}}})
         self.engine.start.assert_not_called()
         self.assertIn("desativada", self.listener._send_private.call_args.args[1])
 
+    def test_group_task_is_refused_even_when_group_is_allowlisted(self):
+        config = {**CONFIG, "authorized_pairs": [{"user_id": "123", "chat_id": "-456"}]}
+        self.listener.allowed.add((123, -456))
+        self.process(message(chat=-456), config)
+        self.engine.start.assert_not_called()
+        self.assertIn("privada", self.listener._send_private.call_args.args[1])
+
+    def test_phone_approval_requires_exact_authorized_private_chat(self):
+        with patch("core.remote_policy.approve", return_value=True) as approve:
+            self.process(message("/approve 1234567890abcdef"))
+        approve.assert_called_once_with(("telegram", 123, 123), "1234567890abcdef")
+
     def test_result_belongs_to_exact_user_and_origin_chat(self):
         self.engine.get.return_value = {
-            "origin": "telegram", "telegram_user_id": 123, "telegram_chat_id": -456,
+            "origin": "telegram", "telegram_user_id": 123, "telegram_chat_id": 123,
             "status": "done", "result": "A finished report"}
         self.process(message("/result t0101abcdef"))
         self.assertIn("A finished report", self.listener._send_private.call_args.args[1])
@@ -144,7 +156,7 @@ class TelegramCommandsTests(unittest.TestCase):
             transcriber.return_value.transcribe.return_value = "Plan my week"
             self.process(update, config)
             self.engine.start.assert_not_called()
-            code = self.listener._pending_voice[(123, -456)][1]
+            code = self.listener._pending_voice[(123, 123)][1]
             self.assertIn("Plan my week", self.listener._send_private.call_args.args[1])
             self.process(message(f"/confirm {code}", user=124), config)
             self.engine.start.assert_not_called()
@@ -162,7 +174,7 @@ class TelegramCommandsTests(unittest.TestCase):
         with patch("core.telegram_voice.download") as download:
             self.process(update)
             download.assert_not_called()
-        self.listener._pending_voice[(123, -456)] = (float("inf"), "1234567890abcdef",
+        self.listener._pending_voice[(123, 123)] = (float("inf"), "1234567890abcdef",
                                                        "/task secretary Plan")
         self.process(message("/confirm 1234567890abcdef"), CONFIG)
         self.engine.start.assert_not_called()
@@ -175,7 +187,7 @@ class TelegramCommandsTests(unittest.TestCase):
         with patch("core.telegram_voice.download") as download:
             self.process(update, {**CONFIG, "voice_enabled": True})
             download.assert_not_called()
-        self.listener._pending_voice[(123, -456)] = (float("inf"), "1234567890abcdef",
+        self.listener._pending_voice[(123, 123)] = (float("inf"), "1234567890abcdef",
                                                        "/task secretary Plan")
         self.process(message("/confirm não"), {**CONFIG, "voice_enabled": True})
         self.engine.start.assert_not_called()

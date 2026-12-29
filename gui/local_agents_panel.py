@@ -251,7 +251,8 @@ class LocalAgentsPanel(QWidget):
         notice = QLabel("Choose 1–4 enabled profiles: secretary, sales, market, marketing, "
                         "media, researcher. The enabled supervisor combines their completed reports. "
                         "LangGraph agents can use their permitted tools. CrewAI can request approved "
-                        "Postiz posts, OpenClaw texts and HotClip exports, but has no shared memory. "
+                        "Postiz posts, OpenClaw texts and HotClip exports and can read shared and "
+                        "their own agent memory. Reports can carry information to later roles. "
                         "CrewAI metrics are local; its external telemetry is off. "
                         "Configured models and web tools may send data externally.")
         notice.setWordWrap(True)

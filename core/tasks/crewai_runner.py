@@ -60,7 +60,7 @@ def run(engine, task, flags):
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors, \
              tempfile.TemporaryDirectory(prefix="jarvis-crewai-") as bridge_dir:
             payload["bridge_dir"] = bridge_dir
-            bridge = Bridge(bridge_dir, engine._log)
+            bridge = Bridge(bridge_dir, engine._log, roles=[*roles, "supervisor"])
             proc = subprocess.Popen([sys.executable, "-m", "core.crewai_worker"],
                                     stdin=subprocess.PIPE, stdout=output, stderr=errors,
                                     cwd=str(Path(__file__).resolve().parents[2]), env=env, shell=False)

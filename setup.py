@@ -14,6 +14,8 @@ Two things it deliberately does NOT install:
     PyQt6 and numpy already listed here. No GPU, no OpenGL, no extra packages.
 """
 import platform
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -87,6 +89,50 @@ def _install_whisper_model() -> bool:
         return False
 
 
+def _install_telegram_calls() -> bool:
+    """Attempt call dependencies separately from the cross-platform base."""
+    try:
+        _run("Installing Telegram group-call dependencies…",
+             [sys.executable, "-m", "pip", "install", "-r",
+              str(HERE / "requirements-telegram-calls.txt")])
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        print(f"\n⚠️ Telegram group-call dependencies were not installed ({exc}).")
+        print("    The rest of JARVIS can still run; check PyTgCalls platform support.")
+        return False
+    missing = [name for name in ("ffmpeg", "ffprobe") if not shutil.which(name)]
+    if missing:
+        print("\n⚠️ Telegram audio playback also requires ffmpeg and ffprobe on PATH.")
+        print("    Missing: " + ", ".join(missing))
+        return False
+    return True
+
+
+def _install_meowcaller() -> bool:
+    """Build the optional linked-device sidecar when Go and a C compiler exist."""
+    go = shutil.which("go")
+    if not go:
+        print("\n⚠️ WhatsApp sidecar not built: Go 1.25+ and a C compiler are required.")
+        return False
+    if OS == "Windows":
+        root = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif OS == "Darwin":
+        root = Path.home() / "Library" / "Application Support"
+    else:
+        root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    binary = root / "Jarvis" / "meowcaller" / "bin" / (
+        "jarvis-meowcaller.exe" if OS == "Windows" else "jarvis-meowcaller")
+    try:
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        print("\n▶ Building optional WhatsApp sidecar (Go modules may be downloaded)…")
+        subprocess.run([go, "build", "-mod=readonly", "-o", str(binary), "."],
+                       cwd=HERE / "integrations" / "meowcaller", check=True, timeout=600)
+        return binary.is_file()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"\n⚠️ WhatsApp sidecar not built ({exc}); JARVIS still works.")
+        print("    Install Go 1.25+ and a C compiler, then rerun setup.py.")
+        return False
+
+
 def _install_n8n() -> bool:
     from core import n8n_service
     try:
@@ -109,6 +155,8 @@ def main() -> None:
          [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
 
     whisper_ready = _install_whisper_model()
+    telegram_calls_ready = _install_telegram_calls()
+    meowcaller_ready = _install_meowcaller()
 
     # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
     # (Safari automation additionally needs: python -m playwright install webkit)
@@ -156,12 +204,12 @@ def main() -> None:
             "    For Safari automation only: python -m playwright install webkit"
         )
 
-    if whisper_ready and n8n_ready is not False:
+    if whisper_ready and telegram_calls_ready and meowcaller_ready and n8n_ready is not False:
         print("\n✅ JARVIS base setup complete!")
     else:
         print("\n⚠️ Setup completed with missing components. See the messages above.")
     if OS == "Windows":
-        print("   Other requested integrations need separate installation or more work; WhatsApp groups and voice are not integrated.")
+        print("   WhatsApp group and outbound calls are not integrated.")
     print("   1) Launch it:  python main.py")
     print("   2) Paste your free Gemini API key when the setup screen appears.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")

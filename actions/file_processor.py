@@ -161,6 +161,7 @@ def _process_image(path: Path, action: str, params: dict, speak=None) -> str:
             if len(result) > 500 and params.get("save", True):
                 out = _output_path(path, "result", ".txt")
                 out.write_text(result, encoding="utf-8")
+                _queue_document(out)
                 return f"{result[:300]}...\n\nFull result saved to: {out}"
             return result
         except Exception as e:
@@ -228,25 +229,26 @@ def _process_pdf(path: Path, action: str, params: dict, speak=None) -> str:
     action = action or "summarize"
 
     def _extract_pdf_text(max_chars=50000) -> str:
-        text = ""
+        pages = []
         try:
             import pdfplumber
             with pdfplumber.open(path) as pdf:
                 for page in pdf.pages:
-                    text += (page.extract_text() or "") + "\n"
+                    pages.append((page.extract_text() or "") + "\n")
         except ImportError:
             try:
                 import PyPDF2
                 with open(path, "rb") as f:
                     reader = PyPDF2.PdfReader(f)
                     for page in reader.pages:
-                        text += page.extract_text() + "\n"
+                        pages.append((page.extract_text() or "") + "\n")
             except ImportError:
                 return ""
-        return text[:max_chars]
+        text = "".join(pages)
+        return text if max_chars is None else text[:max_chars]
 
     if action in ("summarize", "extract_text", "translate_hint", "analyze", "reformat"):
-        text = _extract_pdf_text()
+        text = _extract_pdf_text(None if action == "extract_text" else 50000)
         if not text.strip():
             return "Could not extract text from PDF (may be scanned/image-based)."
 
@@ -597,6 +599,7 @@ def _process_audio(path: Path, action: str, params: dict, speak=None) -> str:
             if params.get("save", True):
                 out = _output_path(path, "transcript", ".txt")
                 out.write_text(result, encoding="utf-8")
+                _queue_document(out)
                 return f"Transcription saved: {out.name}\n\nPreview: {result[:300]}"
             return result
         except Exception as e:
@@ -831,6 +834,15 @@ def _process_pptx(path: Path, action: str, params: dict, speak=None) -> str:
 from core import outcome
 
 
+def _queue_document(path, player=None):
+    try:
+        from actions import _document_memory
+        return _document_memory.schedule(path, getattr(player, "write_log", None))
+    except Exception as exc:
+        print(f"[Memory] Document memory unavailable ({exc})")
+        return False
+
+
 def file_processor(parameters: dict, player=None, speak=None) -> str:
     file_path_str = parameters.get("file_path", "").strip()
     if not file_path_str:
@@ -852,8 +864,16 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
     if player:
         player.write_log(log_msg)
 
+    if action == "remember":
+        if _queue_document(path, player):
+            return "Document memory indexing started locally; completion will be logged."
+        return "Document was not queued: unsupported, sensitive, or already being indexed."
+
     if action in {"mineru", "parse_mineru", "parse_document"}:
-        return outcome.untrusted("file:mineru", _process_with_mineru(path))
+        result = _process_with_mineru(path)
+        if result.startswith("MinerU parsed the document locally"):
+            _queue_document(path.with_name(f"{path.stem}_mineru.md"), player)
+        return outcome.untrusted("file:mineru", result)
 
     if file_type == "unknown":
         try:
@@ -861,6 +881,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
             model   = _gemini_client()
             prompt  = f"File: {path.name}\nContent preview:\n{content}\n\nTask: {action or instruction or 'Describe what this file contains and what can be done with it.'}"
             response = model.generate_content(prompt)
+            _queue_document(path, player)
             return response.text.strip()
         except Exception as e:
             return f"Unknown file type ({path.suffix}). Could not process: {e}"
@@ -887,6 +908,8 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
 
     try:
         result = handler(path, action, params, speak)
+        if result and not re.search(r"^(?:could not|failed|error|unknown|unsupported|not installed|no file)|(?:not installed|failed:) ", str(result), re.I):
+            _queue_document(path, player)
         # A document's contents are not the user speaking. A PDF, a spreadsheet
         # or a text file can carry anything its author put there, including a
         # sentence addressed to whatever reads it — so what comes out of one
@@ -903,11 +926,11 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "file_processor",
-    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/convert), PDFs and Office documents (summarize/extract_text/to_word); use action 'mineru' to parse long/scanned PDFs and Office files locally into Markdown when MinerU is installed. MinerU is optional and is never silently replaced by cloud processing. Also supports Word/text, CSV/Excel, JSON/XML, code, audio, video, archives and presentations. ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
+    "description": "Processes any file that the user has uploaded or dropped onto the interface. Use this when the user refers to an uploaded file and wants an action on it. Supports: images (describe/ocr/resize/convert), PDFs and Office documents (summarize/extract_text/to_word); use action 'remember' to index searchable document chunks locally; use action 'mineru' to parse long/scanned PDFs and Office files locally into Markdown when MinerU is installed. MinerU is optional and is never silently replaced by cloud processing. Also supports Word/text, CSV/Excel, JSON/XML, code, audio, video, archives and presentations. ALWAYS call this tool when a file has been uploaded and the user gives a command about it. If the user's command is ambiguous, pick the most logical action for that file type.",
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.
     "brief": (
-        "Reads local files. For long/scanned PDFs or Office files, set action='mineru' to parse locally to Markdown when MinerU is installed; this never falls back to cloud parsing."
+        "Reads local files. Use action='remember' to index text for local recall_documents search. For long/scanned PDFs or Office files, set action='mineru' to parse locally to Markdown when MinerU is installed; this never falls back to cloud parsing."
     ),
     "tier": "core",
     "parameters": {
@@ -919,7 +942,7 @@ TOOL = {
             },
             "action": {
                 "type": "STRING",
-                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | convert | info\npdf: summarize | extract_text | to_word | info | mineru\ndocx/txt: summarize | extract_text | fix | reformat | translate_hint | word_count | to_bullet\ndoc/ppt/xls and Office formats: mineru (local parse to Markdown)\ncsv/excel: analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: summarize | extract_text | analyze"
+                "description": "What to do with the file. Examples by type:\nimage: describe | ocr | resize | convert | info\npdf: summarize | extract_text | to_word | info | mineru | remember\ndocx/txt: remember | summarize | extract_text | fix | reformat | translate_hint | word_count | to_bullet\ndoc/ppt/xls and Office formats: mineru (local parse to Markdown)\ncsv/excel: remember (xlsx only) | analyze | stats | filter | sort | convert | info\njson: validate | format | analyze | to_csv\ncode: explain | review | fix | optimize | run | document | test\naudio: transcribe | trim | convert | info\nvideo: trim | extract_audio | extract_frame | compress | transcribe | info | convert\narchive: list | extract\npptx: remember | summarize | extract_text | analyze"
             },
             "instruction": {
                 "type": "STRING",

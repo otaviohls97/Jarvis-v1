@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class SpecialistTasksTests(unittest.TestCase):
-    def test_profiles_route_to_the_requested_agent_and_keep_web_memory_separate(self):
+    def test_profiles_route_to_the_requested_agent_and_bind_memory(self):
         names = {"secretary", "sales", "market", "marketing", "media", "supervisor"}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -20,8 +20,10 @@ class SpecialistTasksTests(unittest.TestCase):
                 task = engine.start("Prepare a plan", agent=name, deliver="silent")
                 profile = engine.agents()[name]
                 self.assertEqual(task["agent"], name)
-                tools = TaskTools(root / name, profile.tools)
-                self.assertFalse(tools.has_web and "recall_memory" in tools.names)
+                tools = TaskTools(root / name, profile.tools, agent_id=profile.name)
+                self.assertIn("recall_memory", tools.names)
+                self.assertIn("recall_agent_memory", tools.names)
+                self.assertNotIn("search_agent_memories", tools.names)
 
     def test_unknown_agent_is_not_silently_replaced(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2528,6 +2528,11 @@ class MainWindow(QMainWindow):
                                  daemon=True).start()
             return
         size = _fmt_size(p.stat().st_size)
+        try:
+            from actions import _document_memory
+            _document_memory.schedule(p, self._log_sig.emit)
+        except Exception as exc:
+            self._log_sig.emit(f"SYS: Document memory unavailable ({exc})")
         self._file_hint.setText(f"{icon}  {p.name}  ·  {size}  ·  Tell {self._assistant_name} what to do with it")
         self._log.append_log(f"FILE: {p.name} ({size}) loaded")
         if self.on_text_command:

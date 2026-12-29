@@ -1282,12 +1282,15 @@ class MemoryOverlay(_HudOverlay):
         self._lay.addWidget(sep)
 
         from memory.memory_manager import memory_links_for_ui
+        from memory.agent_memory import entries as agent_entries
         rows = all_entries_for_ui()
         links = memory_links_for_ui()
+        agent_rows = agent_entries(limit=10000)
 
         cap = QLabel(
-            f"{len(rows)} local memories · {len(links)} associations. "
-            "The archive and similarity search run on this machine.")
+            f"{len(rows)} shared memories · {len(links)} associations · "
+            f"{len(agent_rows)} agent notes shown. Agent notes are unverified and "
+            "stored locally. Agents must finish web research before reading memory.")
         cap.setWordWrap(True)
         cap.setFont(hud_font(7))
         cap.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
@@ -1370,7 +1373,43 @@ class MemoryOverlay(_HudOverlay):
         stack.addWidget(list_page)
         stack.addWidget(graph_page)
 
-        for label, page in (("LIST", 0), ("ASSOCIATIONS", 1)):
+        agent_page = QWidget()
+        agent_layout = QVBoxLayout(agent_page)
+        agent_layout.setContentsMargins(0, 0, 0, 0)
+        agent_scroll = QScrollArea()
+        agent_scroll.setWidgetResizable(True)
+        agent_scroll.setFixedHeight(330)
+        agent_inner = QWidget()
+        agent_list = QVBoxLayout(agent_inner)
+        agent_list.setContentsMargins(6, 6, 6, 6)
+        if not agent_rows:
+            empty_agents = QLabel("No agent notes stored yet.")
+            empty_agents.setFont(hud_font(9))
+            agent_list.addWidget(empty_agents)
+        for r in agent_rows:
+            line = QHBoxLayout()
+            txt = QLabel(f"{r['agent_id']} / {r['item_key']}\n{r['value']}\n"
+                         f"{r['updated'][:16].replace('T', ' ')}")
+            txt.setTextFormat(Qt.TextFormat.PlainText)
+            txt.setWordWrap(True)
+            txt.setFont(hud_font(8))
+            txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+            line.addWidget(txt, 1)
+            rm = QPushButton("✕")
+            rm.setFixedSize(20, 20)
+            rm.setToolTip("Delete this agent note")
+            rm.clicked.connect(lambda _=False, a=r["agent_id"], k=r["item_key"]:
+                               self._forget_agent(a, k))
+            line.addWidget(rm)
+            holder = QWidget()
+            holder.setLayout(line)
+            agent_list.addWidget(holder)
+        agent_list.addStretch()
+        agent_scroll.setWidget(agent_inner)
+        agent_layout.addWidget(agent_scroll)
+        stack.addWidget(agent_page)
+
+        for label, page in (("LIST", 0), ("ASSOCIATIONS", 1), ("AGENT NOTES", 2)):
             tab = QPushButton(label)
             tab.setFixedHeight(24)
             tab.setFont(hud_font(7, QFont.Weight.Bold))
@@ -1414,6 +1453,11 @@ class MemoryOverlay(_HudOverlay):
         # The rebuild destroys the very ✕ button that emitted this signal, and
         # Qt is entitled to touch the sender after a slot returns; tearing it
         # down mid-emission is how a widget ends up half-alive on screen.
+        QTimer.singleShot(0, self._rebuild)
+
+    def _forget_agent(self, agent_id: str, key: str):
+        from memory.agent_memory import forget
+        forget(agent_id, key)
         QTimer.singleShot(0, self._rebuild)
 
 

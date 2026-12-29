@@ -5,8 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from actions import _document_memory as memory
 from actions import local_file_search as search
 from core import gemini
+from memory import associative_memory
 
 
 class LocalFileSearchTests(unittest.TestCase):
@@ -20,10 +22,13 @@ class LocalFileSearchTests(unittest.TestCase):
         self.patches = [
             patch.object(search, "_DB_PATH", self.db_path),
             patch.object(search, "_mounted_roots", return_value=[self.roots]),
+            patch.object(memory, "_DB_PATH", self.root / "documents.sqlite3"),
+            patch.object(associative_memory, "DB_PATH", self.root / "palace.sqlite3"),
         ]
         for item in self.patches:
             item.start()
             self.addCleanup(item.stop)
+        self.addCleanup(memory._queue.join)
 
     def test_search_indexes_local_document_text_and_date_filter(self):
         document = self.roots / "meeting-notes.txt"

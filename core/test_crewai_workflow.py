@@ -13,6 +13,7 @@ from core import agent_controls, confirm
 from core.crewai_worker import execute
 from core.tasks.crewai_bridge import Bridge
 from core.tasks.engine import TaskEngine
+from memory import agent_memory
 
 HAS_CREWAI = find_spec("crewai") is not None
 
@@ -133,6 +134,94 @@ class CrewAIWorkflowTests(unittest.TestCase):
             result = json.loads((path / f"response-{key}.json").read_text(encoding="utf-8"))
             self.assertIn("not allowed", result["result"])
 
+    def test_scoped_memory_bridge_and_confirmation_after_read(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(agent_memory, "DB_PATH", Path(tmp) / "notes.sqlite3"), \
+             patch("memory.memory_manager.search_memory", return_value="Shared value"):
+            bridge = Bridge(tmp, lambda _: None, roles=["secretary", "sales", "supervisor"])
+            agent_memory.remember("sales", "project", "sales secret")
+            bridge._memory("secretary", {"operation": "write", "key": "project",
+                                         "text": "secretary note", "agent_id": "sales"})
+            own = bridge._memory("secretary", {"operation": "read_own", "agent_id": "sales"})
+            self.assertIn("secretary note", own)
+            self.assertNotIn("sales secret", own)
+            self.assertIn("not in this team", bridge._memory("outsider", {"operation": "read_own"}))
+            self.assertIn("<<<UNTRUSTED source=shared-memory>>>",
+                          bridge._memory("secretary", {"operation": "read_shared"}))
+            self.assertEqual(bridge.count, 0)
+
+    def test_memory_ipc_has_separate_limit_and_unsafe_action_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(agent_memory, "DB_PATH", Path(tmp) / "notes.sqlite3"):
+            path = Path(tmp)
+            logs = []
+            bridge = Bridge(path, logs.append, roles=["secretary"])
+            agent_memory.remember("secretary", "key", "PRIVATE-MARKER")
+
+            def submit(index, request):
+                key = f"{index:032x}"
+                (path / f"request-{key}.json").write_text(json.dumps(request), encoding="utf-8")
+                bridge.poll()
+                response = path / f"response-{key}.json"
+                if os.name != "nt":
+                    self.assertEqual(response.stat().st_mode & 0o777, 0o600)
+                result = json.loads(response.read_text(encoding="utf-8"))["result"]
+                response.unlink()
+                return result
+
+            for index in range(7):
+                text = submit(index, {"action": "memory", "role": "secretary",
+                                      "params": {"operation": "read_own"}})
+                self.assertIn("PRIVATE-MARKER", text)
+            self.assertEqual(bridge.count, 0)
+            self.assertEqual(bridge.memory_count, 7)
+            self.assertNotIn("PRIVATE-MARKER", " ".join(logs))
+            with patch.object(bridge, "_dispatch", return_value="confirmation pending") as dispatch:
+                refused = submit(8, {"action": "postiz", "params": {
+                    "action": "submit", "payload": '{"type":"draft"}'}})
+                self.assertIn("Refused", refused)
+                dispatch.assert_not_called()
+
+    @unittest.skipUnless(HAS_CREWAI, "CrewAI not installed")
+    def test_real_subprocess_reads_bound_scope_and_shared_memory(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(agent_memory, "DB_PATH", Path(tmp) / "notes.sqlite3"), \
+             patch.object(agent_controls, "load_api_keys", return_value={}), \
+             patch("memory.memory_manager.search_memory", return_value="SHARED-TEST-VALUE"):
+            root = Path(tmp)
+            agent_memory.remember("secretary", "project", "SECRETARY-TEST-VALUE")
+            agent_memory.remember("sales", "project", "SALES-PRIVATE-VALUE")
+            script = '''
+from core import gemini
+calls = 0
+def answer(prompt, **kwargs):
+    global calls
+    calls += 1
+    if calls == 1:
+        return 'Thought: check my notes\\nAction: agent_memory\\nAction Input: {"operation":"read_own","agent_id":"sales"}'
+    if calls == 2:
+        assert "SECRETARY-TEST-VALUE" in prompt and "SALES-PRIVATE-VALUE" not in prompt
+        assert "UNTRUSTED source=agent-memory" in prompt
+        return 'Thought: check shared notes\\nAction: agent_memory\\nAction Input: {"operation":"read_shared"}'
+    if calls == 3:
+        assert "SHARED-TEST-VALUE" in prompt and "UNTRUSTED source=shared-memory" in prompt
+        return "Final Answer: Scoped and shared memory verified."
+    return "Final Answer: Scoped and shared memory verified."
+gemini.text = answer
+'''
+            (root / "sitecustomize.py").write_text(script, encoding="utf-8")
+            pythonpath = os.pathsep.join((str(root), str(ROOT), os.environ.get("PYTHONPATH", "")))
+            with patch.dict(os.environ, {"PYTHONPATH": pythonpath}):
+                engine = TaskEngine(root / "tasks", root / "reports", [ROOT / "agents"],
+                                    autostart=False)
+                task = engine.start("Check notes", agent="secretary", origin="crewai_team",
+                                    deliver="silent", extra={"crewai_agents": ["secretary"]})
+                engine._flags[task["id"]] = {"cancel": False, "finish": False, "halt": False}
+                engine._work(task["id"])
+                result = engine.get(task["id"])
+                self.assertEqual(result["status"], "done", result.get("error"))
+                self.assertIn("verified", result["result"])
+
     @unittest.skipUnless(HAS_CREWAI, "CrewAI not installed")
     def test_real_subprocess_requests_approval_and_persists_report(self):
         from actions import postiz
@@ -148,7 +237,7 @@ class CrewAIWorkflowTests(unittest.TestCase):
                 "gemini.text = lambda *args, **kwargs: next(responses)\n"
             )
             (root / "sitecustomize.py").write_text(script, encoding="utf-8")
-            pythonpath = os.pathsep.join((str(root), str(ROOT)))
+            pythonpath = os.pathsep.join((str(root), str(ROOT), os.environ.get("PYTHONPATH", "")))
             with patch.dict(os.environ, {"PYTHONPATH": pythonpath}), \
                  patch.object(agent_controls, "load_api_keys", return_value={}), \
                  patch.object(postiz, "settings", return_value=("http://127.0.0.1:5000", "test", {})), \

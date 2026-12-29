@@ -393,7 +393,7 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         return f"Could not rename: {e}"
 
 
-def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
+def read_file(path: str, name: str = "", max_chars: int = 4000, log=None) -> str:
     try:
         base   = _resolve_path(path)
         target = (base / name) if name else base
@@ -405,6 +405,11 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
             return f"Not a file: {target.name}"
 
         content = target.read_text(encoding="utf-8", errors="ignore")
+        try:
+            from actions import _document_memory
+            _document_memory.schedule(target, log)
+        except Exception as exc:
+            print(f"[Memory] Document memory unavailable ({exc})")
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n[Truncated — {len(content)} total chars]"
         return content
@@ -682,7 +687,7 @@ def file_controller(
             return rename_file(path, name=name, new_name=params.get("new_name", ""))
 
         elif action == "read":
-            return read_file(path, name=name)
+            return read_file(path, name=name, log=getattr(player, "write_log", None))
 
         elif action == "write":
             return write_file(

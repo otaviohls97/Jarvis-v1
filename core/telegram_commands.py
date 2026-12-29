@@ -108,8 +108,25 @@ class TelegramListener:
     def _send_private(self, user_id: int, text: str):
         try:
             self._api("sendMessage", {"chat_id": user_id, "text": text[:3900]})
+            return True
         except RuntimeError as exc:
             self.log(f"ERR: Telegram reply failed — {exc}. Open a private chat with the bot.")
+            return False
+
+    def _remote_authorized(self, principal):
+        if self.stop_event.is_set() or len(principal) != 3 or principal[0] != "telegram":
+            return False
+        user, chat = principal[1:]
+        current = load_api_keys().get("telegram_commands") or {}
+        try:
+            token, allowed = parse_config(current)
+        except ValueError:
+            return False
+        return (current.get("enabled") is True and token == self.token
+                and user == chat and (user, chat) in self.allowed and (user, chat) in allowed)
+
+    def _remote_send(self, principal, text):
+        return self._remote_authorized(principal) and self._send_private(principal[1], text)
 
     def _process(self, update: dict):
         if self.stop_event.is_set():
@@ -152,6 +169,14 @@ class TelegramListener:
             command, mentioned = command.split("@", 1)
             if not self.username or mentioned != self.username:
                 return
+        if command == "/approve" and len(pieces) == 2:
+            from core import remote_policy
+            principal = ("telegram", user_id, chat_id)
+            accepted = (self._remote_authorized(principal)
+                        and remote_policy.approve(principal, pieces[1]))
+            self._send_private(user_id, "Ação aprovada." if accepted else
+                               "Aprovação inválida ou expirada.")
+            return
         if command == "/confirm" and len(pieces) == 2:
             pending = self._pending_voice.pop((user_id, chat_id), None)
             if (not pending or time.monotonic() > pending[0]
@@ -168,8 +193,12 @@ class TelegramListener:
             name, task = pieces[1].lower(), pieces[2].strip()
             if not task:
                 return
+            if chat_id != user_id:
+                self._send_private(user_id, "Comandos remotos exigem conversa privada autorizada com o bot.")
+                return
             from core.agent_controls import settings
-            if not settings(name)["hearing"]:
+            controls = settings(name)
+            if not controls["enabled"] or not controls["hearing"]:
                 self._send_private(user_id, "A escuta de comandos Telegram desse agente está desativada.")
                 return
             if self.stop_event.is_set():
@@ -209,7 +238,8 @@ class TelegramListener:
         if agent not in self.engine.agents():
             self._send_private(user_id, "Agente desconhecido.")
             return
-        if not settings(agent)["hearing"]:
+        controls = settings(agent)
+        if not controls["enabled"] or not controls["hearing"]:
             self._send_private(user_id, "A escuta de comandos Telegram desse agente está desativada.")
             return
         file_id, size, duration = voice.get("file_id"), voice.get("file_size"), voice.get("duration")
@@ -300,14 +330,22 @@ class TelegramListener:
         except Exception as exc:
             self.status = f"error: {type(exc).__name__}"
             self.log(f"ERR: Telegram listener stopped — {type(exc).__name__}")
+        finally:
+            from core import remote_policy
+            remote_policy.unregister_sender("telegram", getattr(self, "_remote_sender", None))
 
     def start(self):
+        from core import remote_policy
+        self._remote_sender = self._remote_send
+        remote_policy.register_sender("telegram", self._remote_sender, self._remote_authorized)
         self.status = "connecting"
         self.thread = threading.Thread(target=self.run, name="telegram-commands", daemon=True)
         self.thread.start()
 
     def stop(self):
         self.stop_event.set()
+        from core import remote_policy
+        remote_policy.unregister_sender("telegram", getattr(self, "_remote_sender", None))
         self.status = "stopping"
 
 

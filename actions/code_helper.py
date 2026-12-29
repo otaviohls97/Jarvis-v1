@@ -70,7 +70,13 @@ def _read_file(file_path: str) -> tuple[str, str]:
     if not p.exists():
         return "", f"File not found: {file_path}"
     try:
-        return p.read_text(encoding="utf-8"), ""
+        text = p.read_text(encoding="utf-8")
+        try:
+            from actions import _document_memory
+            _document_memory.schedule(p)
+        except Exception as exc:
+            print(f"[Memory] Document memory unavailable ({exc})")
+        return text, ""
     except Exception as e:
         return "", f"Could not read file: {e}"
 

@@ -1,0 +1,2 @@
+# Optional desktop-only Python coder. No smolagents extras or telemetry packages.
+smolagents==1.26.2

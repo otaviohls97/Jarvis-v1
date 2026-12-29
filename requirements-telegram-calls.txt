@@ -1,0 +1,4 @@
+# Optional native call support; setup.py attempts this separately so unsupported
+# platforms do not prevent the rest of JARVIS from being installed.
+py-tgcalls[telethon]==3.0.1
+telethon>=1.46,<2
