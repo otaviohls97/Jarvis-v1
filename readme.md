@@ -423,6 +423,12 @@ They come out of Gemini's **text** quota, which is a different pool from the con
 
 Those calls can now fall back to another model on their own — the conversation, the latency and the voice completely unchanged. It is the cheapest useful thing in this release and it takes one dropdown.
 
+#### 🖥️ Gemini Live conversation with Ollama computer actions
+
+With Gemini Live selected, JARVIS prefers the local Ollama model to choose one computer action at a time for applications, windows, settings and file management/search; Gemini continues the conversation and voice. Install and start Ollama, download a tool-capable model such as `ollama pull llama3.2`, and choose Ollama and its model under **⚙ → ENGINE & PROVIDERS → assistant's own requests**. If no model is configured there, the legacy `llm_model` setting (default `llama3.2`) is used. Only a loopback Ollama address is accepted.
+
+If Ollama cannot plan an action, Gemini can use the normal tools directly. Once an action has been attempted, it is not automatically repeated. Gemini Live still receives the conversation and its tool requests/results, so this mode is not private or offline in the way the local conversation pipeline is. Complex screen, browser and other tools continue to use their existing routing.
+
 #### 🌍 A voice in about fifty languages, on your own machine
 
 This project is used in many languages, and for a while local mode was not. The two voices it shipped with each gave up something it cannot afford:

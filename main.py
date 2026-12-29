@@ -1442,6 +1442,9 @@ class JarvisLive:
         _all_decls = (TOOL_DECLARATIONS
                       + self._action_registry.get_tool_declarations()
                       + self._plugin_registry.get_tool_declarations())
+        if self._engine_caps is None:
+            from core.ollama_actions import DELEGATE
+            _all_decls = _all_decls + [DELEGATE]
 
         # An engine that cannot do something is not offered the tool for it.
         #
@@ -1484,6 +1487,15 @@ class JarvisLive:
         if mem_str:
             parts.append(mem_str)
         parts.append(sys_prompt)
+        if self._engine_caps is None:
+            parts.append(
+                "[COMPUTER ACTIONS]\n"
+                "For computer operations covered by local_computer_action, call "
+                "that tool first with the user's request and necessary context. "
+                "If it reports status=unavailable or status=no_action, use the "
+                "usual computer tools directly. If it reports status=attempted, "
+                "report the result and never automatically repeat the operation."
+            )
 
         cfg = dict(
             response_modalities=["AUDIO"],
@@ -1616,7 +1628,23 @@ class JarvisLive:
         result = "Done."
 
         try:
-            if name == "recall_memory":
+            if name == "local_computer_action":
+                from core.ollama_actions import execute
+                from types import SimpleNamespace
+
+                async def dispatch(chosen, chosen_args):
+                    inner = await self._execute_tool(
+                        SimpleNamespace(name=chosen, args=chosen_args, id=fc.id)
+                    )
+                    return inner.response.get("result", "")
+
+                result = await execute(
+                    str(args.get("request") or ""), self._tool_catalog(), dispatch,
+                )
+                if result.startswith("status=unavailable"):
+                    self.ui.write_log(f"SYS: Ollama indisponível: {result}")
+
+            elif name == "recall_memory":
                 # Local file search: no network, no second model. Kept out of
                 # the executor deliberately — it is a dictionary scan over a few
                 # hundred short strings, and a thread hop would cost more than

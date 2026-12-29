@@ -66,7 +66,7 @@ def _check_assets() -> None:
         )
 
 
-def _install_whisper_model() -> None:
+def _install_whisper_model() -> bool:
     """Fetch and verify the small local model used by file/media search."""
     command = (
         "from faster_whisper import WhisperModel; "
@@ -77,11 +77,13 @@ def _install_whisper_model() -> None:
             "Downloading/verifying the local Whisper base model (first setup only)…",
             [sys.executable, "-c", command],
         )
+        return True
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
         print(f"\n⚠️  The Whisper model was not ready ({exc}).")
         print("    JARVIS still installs, but local transcription/search needs this model.")
         print("    Retry with:")
         print(f'    "{sys.executable}" -c "{command}"')
+        return False
 
 
 def main() -> None:
@@ -93,7 +95,7 @@ def main() -> None:
     _run("Installing Python dependencies (OS-specific extras auto-filtered)…",
          [sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
 
-    _install_whisper_model()
+    whisper_ready = _install_whisper_model()
 
     # Chromium covers Chrome/Edge/Opera/Brave/Vivaldi; Firefox for Firefox.
     # (Safari automation additionally needs: python -m playwright install webkit)
@@ -139,7 +141,10 @@ def main() -> None:
             "    For Safari automation only: python -m playwright install webkit"
         )
 
-    print("\n✅ Setup complete!")
+    if whisper_ready:
+        print("\n✅ Setup complete!")
+    else:
+        print("\n⚠️ Setup completed without the Whisper model. Retry the command above.")
     print("   1) Launch it:  python main.py")
     print("   2) Paste your free Gemini API key when the setup screen appears.")
     print("   3) (Optional) Enable 'Hey Jarvis' from ⚙ → WAKE WORD.")
