@@ -58,7 +58,7 @@ class LocalAgentsPanel(QWidget):
             ("trading_agents", "TradingAgents"),
             ("moneyprinter", "MoneyPrinterTurbo"),
             ("hotclip", "HotClip"),
-            ("langgraph_team", "LangGraph Team"),
+            ("langgraph_team", "Agent Team"),
         ):
             self._selector.addItem(label, key)
         self._selector.currentIndexChanged.connect(self._change_page)
@@ -238,6 +238,10 @@ class LocalAgentsPanel(QWidget):
     def _build_team(self):
         page = QWidget()
         layout = QVBoxLayout(page)
+        self._team_backend = QComboBox()
+        self._team_backend.addItem("LangGraph: JARVIS task agents", "langgraph_team")
+        self._team_backend.addItem("CrewAI: restricted agents", "crewai_team")
+        layout.addWidget(self._team_backend)
         self._team_task = QPlainTextEdit()
         self._team_task.setPlaceholderText("Project or question (up to 4000 characters)")
         self._team_task.setMaximumHeight(110)
@@ -246,6 +250,9 @@ class LocalAgentsPanel(QWidget):
         layout.addWidget(self._team_agents)
         notice = QLabel("Choose 1–4 enabled profiles: secretary, sales, market, marketing, "
                         "media, researcher. The enabled supervisor combines their completed reports. "
+                        "LangGraph agents can use their permitted tools. CrewAI can request approved "
+                        "Postiz posts, OpenClaw texts and HotClip exports, but has no shared memory. "
+                        "CrewAI metrics are local; its external telemetry is off. "
                         "Configured models and web tools may send data externally.")
         notice.setWordWrap(True)
         layout.addWidget(notice)
@@ -276,11 +283,12 @@ class LocalAgentsPanel(QWidget):
 
         def work():
             try:
-                from actions import gpt_researcher, hotclip, langgraph_team, moneyprinter, trading_agents
+                from actions import crewai_team, gpt_researcher, hotclip, langgraph_team, moneyprinter, trading_agents
                 modules = {
                     "gpt_researcher": gpt_researcher,
                     "hotclip": hotclip,
                     "langgraph_team": langgraph_team,
+                    "crewai_team": crewai_team,
                     "moneyprinter": moneyprinter,
                     "trading_agents": trading_agents,
                 }
@@ -365,6 +373,7 @@ class LocalAgentsPanel(QWidget):
 
     def _run_team(self):
         agents = [part.strip().lower() for part in self._team_agents.text().split(",")]
-        self._invoke("langgraph_team", "langgraph_team",
+        backend = self._team_backend.currentData()
+        self._invoke(backend, backend,
                      {"task": self._team_task.toPlainText(), "agents": agents},
                      None, {})

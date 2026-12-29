@@ -329,6 +329,10 @@ class TaskEngine:
     def _run(self, tid: str) -> None:
         task = self.store.get(tid)
         flags = self._flags[tid]
+        if task.get("origin") == "crewai_team":
+            from core.tasks.crewai_runner import run as run_crewai
+            run_crewai(self, task, flags)
+            return
         profile = self.agents().get(task["agent"]) or agent_profiles.FALLBACK
         tools = self._tools_factory(task, profile)
         decls = tools.declarations()

@@ -119,15 +119,25 @@ def request(key: str, title: str, detail: str, run: Callable[[], str],
                 f"not available, so I have not done it.")
 
     with _lock:
-        _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic(),
-                            report=report, on_cancel=on_cancel)
+        old = _pending
+        busy = old is not None and time.monotonic() - old.at <= TIMEOUT_SECONDS
+        if not busy:
+            pending = _Pending(key=key, title=title, detail=detail,
+                               run=run, at=time.monotonic(),
+                               report=report, on_cancel=on_cancel)
+            _pending = pending
+    if busy:
+        _call(on_cancel)
+        return "Another confirmation is already pending; no new action was requested."
+    if old is not None:
+        _call(old.on_cancel)
 
     try:
         _show_cb(title, detail)
     except Exception as e:
         with _lock:
-            _pending = None
+            if _pending is pending:
+                _pending = None
         _call(on_cancel)
         return f"Could not ask for confirmation: {e}. Nothing was done."
 

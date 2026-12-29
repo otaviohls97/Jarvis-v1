@@ -346,7 +346,24 @@ model calls, but the configured task models, web tools and shared-memory
 profiles retain their existing privacy behavior and may send data externally.
 LangGraph is installed by the normal Python setup.
 
-CrewAI, MeowCaller, and PyTgCalls are not integrated yet.
+The same team panel offers **CrewAI**, running its selected profiles and a
+supervisor sequentially inside an isolated subprocess, as one JARVIS background
+task. This limited mode can request Postiz posts, OpenClaw texts and HotClip
+exports through their existing on-screen confirmation gates; a request is not
+proof that an action succeeded. It has no arbitrary code execution, web
+browsing or shared-memory access. Basic timing and request-count telemetry is
+recorded locally in the task events; external CrewAI telemetry and tracing
+remain disabled to protect project information. Model requests go through
+JARVIS's configured provider, which can still be external and paid.
+The task is saved, but CrewAI's internal progress is not checkpointed: after a
+restart it may restart from the beginning and request the same action again.
+Check the external service before approving a retry. Cancellation stops the subprocess;
+an early finish request cannot produce a partial report. Python setup installs
+the CrewAI package. Frozen application builds do not yet support this mode.
+A confirmation already shown is separate from the task: cancelling the task
+does not withdraw that banner. Decline the banner to prevent that action.
+
+MeowCaller and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
 WhatsApp inbound commands and voice calls are not integrated.
 OpenClaw can send approved WhatsApp texts to configured E.164 recipients or

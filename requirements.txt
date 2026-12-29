@@ -25,6 +25,8 @@ faster-whisper>=1.1,<2
 # Local in-process coordination of JARVIS background task profiles.
 langgraph>=1.3.6,<1.4
 langsmith>=0.18.4,<1
+# CrewAI runs isolated; external telemetry is disabled and models go through JARVIS.
+crewai==1.15.56
 
 # ── Web search & browser control ──────────────────────────────────────────────
 requests>=2.31,<3
