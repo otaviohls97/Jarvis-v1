@@ -326,7 +326,15 @@ The local API URLs, optional API keys, and TradingAgents model override are
 stored in `config/api_keys.json`. Keep that file private; secrets in it are not
 encrypted.
 
-HotClip, CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
+The **LOCAL AGENTS** tab also supports a limited HotClip caption-locked export:
+install Node.js and the `hotclip-mcp` package separately, configure the absolute
+path to its `dist/cli.cjs`, and provide a local video, existing cuts JSON, local
+subtitles and a new output directory. The export requires on-screen approval.
+It does not generate cuts, install HotClip, publish videos or enforce its
+network settings; inspect those settings before use. Node.js, HotClip and its
+media tools must be available locally. HotClip is AGPL-3.0-licensed.
+
+CrewAI, LangGraph, MeowCaller, and PyTgCalls are not integrated yet.
 CrewAI and LangGraph are libraries rather than standalone local web apps.
 WhatsApp inbound commands and voice calls are not integrated.
 OpenClaw can send approved WhatsApp texts to configured E.164 recipients or
@@ -473,7 +481,7 @@ financial transactions there. Restrict its inbound channels and tools before
 pairing, and do not enable financial operations through OpenClaw.
 This adapter does not install OpenClaw, receive messages, support group
 authorization, voice or calls. WhatsApp Web is unofficial and may carry
-account restrictions. Other requested projects remain unintegrated.
+account restrictions. The remaining unintegrated projects are listed above.
 
 **What a background agent may never do**, enforced in code rather than asked for in a prompt:
 

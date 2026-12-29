@@ -57,6 +57,7 @@ class LocalAgentsPanel(QWidget):
             ("gpt_researcher", "GPT Researcher"),
             ("trading_agents", "TradingAgents"),
             ("moneyprinter", "MoneyPrinterTurbo"),
+            ("hotclip", "HotClip"),
         ):
             self._selector.addItem(label, key)
         self._selector.currentIndexChanged.connect(self._change_page)
@@ -66,6 +67,7 @@ class LocalAgentsPanel(QWidget):
         self._build_researcher()
         self._build_trading()
         self._build_moneyprinter()
+        self._build_hotclip()
         self._output = QPlainTextEdit()
         self._output.setReadOnly(True)
         self._output.setMaximumBlockCount(500)
@@ -197,6 +199,33 @@ class LocalAgentsPanel(QWidget):
     def _change_page(self, *_args):
         self._pages.setCurrentIndex(self._selector.currentIndex())
 
+    def _build_hotclip(self):
+        cfg = load_api_keys().get("hotclip") or {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+        self._hc_cli = self._line(cfg, "cli_path", "Absolute path to hotclip-mcp/dist/cli.cjs")
+        self._hc_video = self._line({}, "video", "Absolute path to local video")
+        self._hc_clips = self._line({}, "clips", "Absolute path to cuts JSON")
+        self._hc_subtitles = self._line({}, "subtitles", "Absolute path to SRT or VTT")
+        self._hc_output = self._line({}, "output", "New output directory (must not exist)")
+        for label, field in (("CLI file", self._hc_cli), ("Video", self._hc_video),
+                             ("Cuts JSON", self._hc_clips), ("Subtitles", self._hc_subtitles),
+                             ("Output", self._hc_output)):
+            form.addRow(label, field)
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        row.addWidget(self._button("CHECK FILES", lambda: self._invoke_hotclip("status")))
+        row.addWidget(self._button("RENDER VIDEO", lambda: self._invoke_hotclip("render"), "primary"))
+        layout.addLayout(row)
+        notice = QLabel("Install HotClip and Node.js separately. This exports existing cuts with "
+                        "subtitles; it does not generate cuts. Review HotClip's own network settings.")
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
+        self._pages.addWidget(page)
+
     def _save(self, name, values):
         cfg = load_api_keys().get(name) or {}
         if not isinstance(cfg, dict):
@@ -227,9 +256,10 @@ class LocalAgentsPanel(QWidget):
 
         def work():
             try:
-                from actions import gpt_researcher, moneyprinter, trading_agents
+                from actions import gpt_researcher, hotclip, moneyprinter, trading_agents
                 modules = {
                     "gpt_researcher": gpt_researcher,
+                    "hotclip": hotclip,
                     "moneyprinter": moneyprinter,
                     "trading_agents": trading_agents,
                 }
@@ -303,3 +333,11 @@ class LocalAgentsPanel(QWidget):
         self._invoke("moneyprinter", "moneyprinter", params, "moneyprinter",
                      {"base_url": self._mp_base.text().strip(),
                       "api_key": self._mp_key.text().strip()})
+
+    def _invoke_hotclip(self, action):
+        params = {"action": action, "video": self._hc_video.text().strip(),
+                  "clips": self._hc_clips.text().strip(),
+                  "subtitles": self._hc_subtitles.text().strip(),
+                  "output": self._hc_output.text().strip()}
+        self._invoke("hotclip", "hotclip", params, "hotclip",
+                     {"cli_path": self._hc_cli.text().strip()})

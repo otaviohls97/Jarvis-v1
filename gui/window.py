@@ -3119,10 +3119,10 @@ class MainWindow(QMainWindow):
                 "install, pair and configure separately. Approval required.\n\n"
                 "Built-in background roles: secretary, sales, market, marketing, "
                 "media and supervisor. Progress is shown in TASKS.\n\n"
-                "TradingAgents, GPT Researcher and MoneyPrinterTurbo have limited "
+                "TradingAgents, GPT Researcher, MoneyPrinterTurbo and HotClip have limited "
                 "connectors and require separate installation. Telegram text commands "
                 "can be enabled with authorized sender/chat pairs in AGENT CONTROLS.\n\n"
-                "Not yet integrated: HotClip, CrewAI, LangGraph, MeowCaller and "
+                "Not yet integrated: CrewAI, LangGraph, MeowCaller and "
                 "PyTgCalls; WhatsApp inbound commands and calls."
             )
             self._content_sig.emit("AGENTS & INTEGRATIONS", body)
