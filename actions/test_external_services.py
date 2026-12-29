@@ -59,7 +59,10 @@ class LocalServiceTests(unittest.TestCase):
             "chatwoot": {"base_url": self.base, "api_key": "test-key", "account_id": 1},
             "postiz": {"base_url": self.base, "api_key": "test-key"},
             "openclaw": {"base_url": self.base, "api_key": "test-key",
-                         "recipients": {"owner": "+15551234567"}},
+                         "recipients": {
+                             "owner": "+15551234567",
+                             "telegram_group": {"channel": "telegram", "target": "-10012345"},
+                         }},
         }
 
     def tearDown(self):
@@ -131,6 +134,20 @@ class LocalServiceTests(unittest.TestCase):
         self.assertEqual(body["action"], "send")
         self.assertEqual(body["args"], {"channel": "whatsapp", "target": "+15551234567",
                                         "message": "Hello"})
+
+    def test_openclaw_sends_to_explicitly_configured_telegram_group(self):
+        with patch("memory.config_manager.load_api_keys", return_value=self.config), \
+             patch.object(openclaw_message.confirm, "pending_title", return_value=""), \
+             patch.object(openclaw_message.confirm, "request", return_value="pending") as gate:
+            result = openclaw_message.openclaw_message({
+                "action": "send", "recipient": "telegram_group", "message": "Status update"})
+            self.assertEqual(result, "pending")
+            run = gate.call_args.kwargs["run"]
+            result = run()
+        self.assertIn("status=unverified", result)
+        self.assertEqual(self.requests[0][1], "/tools/invoke")
+        self.assertEqual(self.requests[0][2]["args"], {
+            "channel": "telegram", "target": "-10012345", "message": "Status update"})
 
     def test_remote_url_invalid_ids_invalid_payload_and_redirect_rejected(self):
         self.config["chatwoot"]["base_url"] = "https://example.com"

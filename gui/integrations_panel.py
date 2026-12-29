@@ -6,7 +6,10 @@ from PyQt6.QtWebEngineCore import (
     QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor,
 )
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget,
+    QVBoxLayout, QWidget,
+)
 
 from core.integration_ui import WEB_SERVICES, allowed_request, local_origin
 from gui.style import btn_css, px_font
@@ -53,6 +56,16 @@ class IntegrationsOverlay(QWidget):
         header.addWidget(close)
         layout.addLayout(header)
 
+        self._tabs = QTabWidget()
+        layout.addWidget(self._tabs, 1)
+        web_tab = QWidget()
+        web_layout = QVBoxLayout(web_tab)
+        web_layout.setContentsMargins(0, 8, 0, 0)
+        self._tabs.addTab(web_tab, "WEB DASHBOARDS")
+        from gui.local_agents_panel import LocalAgentsPanel
+        self._local_agents = LocalAgentsPanel(self)
+        self._tabs.addTab(self._local_agents, "LOCAL AGENTS")
+
         row = QHBoxLayout()
         self._service = QComboBox()
         for key, (title, _) in WEB_SERVICES.items():
@@ -66,19 +79,27 @@ class IntegrationsOverlay(QWidget):
         open_button.setStyleSheet(btn_css("primary"))
         open_button.clicked.connect(self._open)
         row.addWidget(open_button)
-        layout.addLayout(row)
+        web_layout.addLayout(row)
         warning = QLabel(
             "Services must be installed separately. External sign-in is blocked. "
             "JARVIS cannot enforce financial approval on actions in these panels.")
         warning.setWordWrap(True)
-        layout.addWidget(warning)
+        web_layout.addWidget(warning)
         self._notice = QLabel("Enter a local service URL and select OPEN.")
         self._notice.setWordWrap(True)
-        layout.addWidget(self._notice)
+        web_layout.addWidget(self._notice)
         self._view_layout = QVBoxLayout()
-        layout.addLayout(self._view_layout, 1)
+        web_layout.addLayout(self._view_layout, 1)
+        self._tabs.currentChanged.connect(self._tab_changed)
         self._current_view = None
         self._select()
+
+    def _tab_changed(self, index):
+        if index == 1:
+            for view in self._views.values():
+                view.stop()
+                view.setUrl(QUrl("about:blank"))
+            self._notice.setText("Select OPEN to load or reload this local panel.")
 
     def _select(self, *_args):
         key = self._service.currentData()
