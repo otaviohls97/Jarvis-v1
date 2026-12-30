@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07090f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>JARVIS Mobile</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #07090f;
+      --surface: rgba(255, 255, 255, 0.05);
+      --border: rgba(255, 255, 255, 0.09);
+      --accent: #6366f1;
+      --cyan: #38bdf8;
+      --text: #e2e8f0;
+      --muted: #7c8aa0;
+      --green: #22c55e;
+      --red: #f87171;
+      --amber: #f59e0b;
+    }
+    html, body {
+      height: 100%; background: radial-gradient(circle at 50% 0%, #10172b 0%, var(--bg) 55%);
+      color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      display: flex; flex-direction: column; overflow: hidden;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      background: rgba(7, 9, 15, 0.85); backdrop-filter: blur(12px);
+    }
+    .brand { font-size: 14px; font-weight: 700; letter-spacing: 5px; }
+    .brand em { color: var(--accent); font-style: normal; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: 99px; font-size: 10px; font-weight: 700; letter-spacing: 1px;
+      text-transform: uppercase; border: 1px solid var(--border); color: var(--muted);
+      background: var(--surface);
+    }
+    .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+    .pill.online { color: var(--green); border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.12); }
+    .pill.online .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .pill.error { color: var(--red); border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.12); }
+    .pill.error .dot { background: var(--red); }
+    .spacer { flex: 1; }
+    .icon-btn {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      width: 34px; height: 34px; border-radius: 10px; font-size: 16px;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    /* Pair screen */
+    #pair-view {
+      flex: 1; display: none; flex-direction: column; align-items: center;
+      justify-content: center; padding: 28px 22px; text-align: center; gap: 16px;
+    }
+    #pair-view.active { display: flex; }
+    .pair-card {
+      width: 100%; max-width: 380px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 20px; padding: 24px 20px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .pair-card h1 { font-size: 18px; letter-spacing: 2px; }
+    .pair-card p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .pair-card input {
+      width: 100%; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid var(--border); background: rgba(0, 0, 0, 0.35);
+      color: var(--text); font-size: 14px; font-family: monospace;
+    }
+    .primary-btn {
+      width: 100%; padding: 12px 16px; border: none; border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), #4f46e5);
+      color: #fff; font-weight: 600; font-size: 14px; cursor: pointer;
+    }
+    /* App view */
+    #app-view { flex: 1; display: none; flex-direction: column; overflow: hidden; }
+    #app-view.active { display: flex; }
+    .hud-area {
+      flex-shrink: 0; display: flex; flex-direction: column; align-items: center;
+      padding: 18px 16px 12px; gap: 10px;
+    }
+    .core-btn {
+      width: 96px; height: 96px; border-radius: 50%; border: 2px solid rgba(99, 102, 241, 0.55);
+      background: radial-gradient(circle at 50% 40%, rgba(165, 180, 252, 0.35), rgba(99, 102, 241, 0.14) 55%, rgba(7, 9, 15, 0.9) 100%);
+      color: var(--text); font-size: 11px; font-weight: 700; letter-spacing: 2px;
+      box-shadow: 0 0 28px rgba(99, 102, 241, 0.28);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+      cursor: pointer; transition: transform 0.15s, box-shadow 0.25s, border-color 0.25s;
+    }
+    .core-btn:active { transform: scale(0.95); }
+    .core-btn.listening {
+      border-color: var(--cyan);
+      box-shadow: 0 0 38px rgba(56, 189, 248, 0.55);
+      animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+    .core-hint { font-size: 11px; color: var(--muted); }
+    .quick-row {
+      display: flex; gap: 8px; overflow-x: auto; width: 100%; max-width: 560px;
+      padding: 0 4px 4px; scrollbar-width: none;
+    }
+    .quick-row::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0; padding: 6px 12px; border-radius: 99px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); font-size: 12px; cursor: pointer;
+    }
+    .feed {
+      flex: 1; overflow-y: auto; padding: 10px 16px; display: flex;
+      flex-direction: column; gap: 10px; max-width: 680px; width: 100%; margin: 0 auto;
+    }
+    .msg {
+      max-width: 84%; padding: 10px 14px; border-radius: 14px;
+      font-size: 14px; line-height: 1.5; word-break: break-word;
+    }
+    .msg-u { align-self: flex-end; background: var(--surface); border: 1px solid var(--border); border-bottom-right-radius: 4px; }
+    .msg-j { align-self: flex-start; background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(99, 102, 241, 0.28); border-bottom-left-radius: 4px; }
+    .msg-sys { align-self: center; font-size: 11px; color: var(--muted); }
+    .composer {
+      flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      padding: 10px 12px 14px; border-top: 1px solid var(--border);
+      background: rgba(7, 9, 15, 0.92); backdrop-filter: blur(12px);
+    }
+    .composer input[type="text"] {
+      flex: 1; min-width: 0; padding: 11px 14px; border-radius: 99px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      font-size: 14px; outline: none;
+    }
+    .send-btn {
+      padding: 0 16px; height: 40px; border-radius: 99px; border: none;
+      background: var(--accent); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer;
+    }
+    .cam-label {
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border);
+      background: var(--surface); display: inline-flex; align-items: center;
+      justify-content: center; font-size: 17px; cursor: pointer;
+    }
+    #cam-input { display: none; }
+    /* Settings modal */
+    #settings-modal {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+      display: none; align-items: flex-end; justify-content: center; padding: 16px; z-index: 20;
+    }
+    #settings-modal.open { display: flex; }
+    .sheet {
+      width: 100%; max-width: 440px; background: #0d1220; border: 1px solid var(--border);
+      border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .sheet h2 { font-size: 15px; letter-spacing: 1.5px; }
+    .sheet .meta { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .danger-btn {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(248, 113, 113, 0.35);
+      background: rgba(248, 113, 113, 0.12); color: var(--red); font-weight: 600; cursor: pointer;
+    }
+    .secondary-btn {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-weight: 600; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">J<em>A</em>RVIS</div>
+    <div id="status-pill" class="pill"><span class="dot"></span><span id="status-text">OFFLINE</span></div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="settings-btn" title="Configurações" aria-label="Configurações">⚙</button>
+  </header>
+
+  <section id="pair-view">
+    <div class="pair-card">
+      <h1>CONECTAR AO PC</h1>
+      <p>Cole a chave de pareamento exibida no seu computador (ou escaneie o link QR gerado por <code>python -m core.phone_link pair --tailscale</code>). A chave fica salva apenas neste aparelho.</p>
+      <input id="pair-key-input" type="password" placeholder="Chave de pareamento" autocomplete="off">
+      <button class="primary-btn" id="pair-save-btn">Conectar</button>
+      <p id="pair-error" style="color:var(--red);display:none;"></p>
+    </div>
+  </section>
+
+  <section id="app-view">
+    <div class="hud-area">
+      <button id="core-btn" class="core-btn" aria-label="Falar com JARVIS">
+        <span style="font-size:22px;">◉</span>
+        <span id="core-label">FALAR</span>
+      </button>
+      <div class="core-hint" id="core-hint">Toque para ditar ou digite abaixo</div>
+      <div class="quick-row">
+        <button class="chip" data-cmd="Me dê o status do sistema">Status do PC</button>
+        <button class="chip" data-cmd="Qual é o meu resumo de hoje?">Resumo do dia</button>
+        <button class="chip" data-cmd="Liste minhas tarefas em segundo plano">Tarefas</button>
+        <button class="chip" id="refresh-chip">Atualizar</button>
+      </div>
+    </div>
+
+    <main class="feed" id="feed"></main>
+
+    <div class="composer">
+      <label class="cam-label" for="cam-input" title="Enviar foto da câmera">📷</label>
+      <input id="cam-input" type="file" accept="image/*" capture="environment">
+      <input id="text-input" type="text" placeholder="Peça algo ao JARVIS…" enterkeyhint="send">
+      <button class="send-btn" id="send-btn">Enviar</button>
+    </div>
+  </section>
+
+  <div id="settings-modal">
+    <div class="sheet">
+      <h2>CONEXÃO REMOTA</h2>
+      <div class="meta" id="conn-meta">Verificando estado…</div>
+      <button class="secondary-btn" id="close-settings-btn">Fechar</button>
+      <button class="danger-btn" id="forget-key-btn">Desconectar este aparelho</button>
+    </div>
+  </div>
+
+  <script>
+    const KEY_STORAGE = 'jarvis_phone_key';
+    const pairView = document.getElementById('pair-view');
+    const appView = document.getElementById('app-view');
+    const statusPill = document.getElementById('status-pill');
+    const statusText = document.getElementById('status-text');
+    const feed = document.getElementById('feed');
+    const textInput = document.getElementById('text-input');
+    const coreBtn = document.getElementById('core-btn');
+    const coreLabel = document.getElementById('core-label');
+    const coreHint = document.getElementById('core-hint');
+    const settingsModal = document.getElementById('settings-modal');
+    const connMeta = document.getElementById('conn-meta');
+
+    let phoneKey = '';
+    let ws = null;
+    let recognition = null;
+    let listening = false;
+
+    function getKeyFromHash() {
+      const hash = window.location.hash || '';
+      const m = hash.match(/key=([^&]+)/);
+      if (m) {
+        const k = decodeURIComponent(m[1]).trim();
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+        return k;
+      }
+      return '';
+    }
+
+    function setStatus(state, label) {
+      statusPill.className = 'pill' + (state ? ' ' + state : '');
+      statusText.textContent = label;
+    }
+
+    function addMsg(kind, text) {
+      const el = document.createElement('div');
+      el.className = 'msg msg-' + kind;
+      el.textContent = text;
+      feed.appendChild(el);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function authHeaders(extra) {
+      return Object.assign({ 'X-Jarvis-Phone': phoneKey }, extra || {});
+    }
+
+    async function checkStatus() {
+      if (!phoneKey) return false;
+      try {
+        const res = await fetch('/api/phone/status', { headers: authHeaders() });
+        if (res.status === 401) {
+          setStatus('error', 'SEM CHAVE');
+          showPair('Chave inválida ou revogada. Conecte novamente.');
+          return false;
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const mode = (data.transport || 'lan').toUpperCase();
+        setStatus('online', mode === 'LAN' ? 'ONLINE' : mode);
+        connMeta.textContent =
+          'Origem: ' + window.location.origin +
+          ' | Transporte: ' + mode +
+          (data.public_url ? ' | Túnel: ' + data.public_url : '');
+        return true;
+      } catch (err) {
+        setStatus('error', 'OFFLINE');
+        connMeta.textContent = 'PC inacessível no momento (' + err.message + ').';
+        return false;
+      }
+    }
+
+    function connectWS() {
+      if (!phoneKey) return;
+      if (ws) { try { ws.close(); } catch (_) {} }
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = proto + '//' + window.location.host + '/ws?phone_key=' + encodeURIComponent(phoneKey);
+      try {
+        ws = new WebSocket(url);
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'jarvis' && msg.text) addMsg('j', msg.text);
+            else if (msg.type === 'sys' && msg.text) addMsg('sys', msg.text);
+          } catch (_) {}
+        };
+        ws.onclose = () => {
+          setTimeout(() => { if (phoneKey) connectWS(); }, 4000);
+        };
+      } catch (_) {}
+    }
+
+    async function sendCommand(text) {
+      const clean = (text || '').trim();
+      if (!clean) return;
+      addMsg('u', clean);
+      try {
+        const res = await fetch('/api/phone/command', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ text: clean }),
+        });
+        if (res.status === 401) {
+          showPair('Sessão revogada. Informe a nova chave.');
+          return;
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+      } catch (err) {
+        addMsg('sys', 'Falha ao enviar para o PC: ' + err.message);
+      }
+    }
+
+    async function uploadSnapshot(file) {
+      if (!file) return;
+      const question = textInput.value.trim() || 'Descreva o que está nesta foto enviada pelo celular.';
+      textInput.value = '';
+      addMsg('u', '📷 ' + question);
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('question', question);
+      try {
+        const res = await fetch('/api/phone/snapshot', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: fd,
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        addMsg('sys', 'Imagem enviada ao JARVIS no PC.');
+      } catch (err) {
+        addMsg('sys', 'Erro ao enviar foto: ' + err.message);
+      }
+    }
+
+    function showPair(errText) {
+      appView.classList.remove('active');
+      pairView.classList.add('active');
+      const errEl = document.getElementById('pair-error');
+      if (errText) { errEl.textContent = errText; errEl.style.display = 'block'; }
+      else { errEl.style.display = 'none'; }
+    }
+
+    async function showApp() {
+      pairView.classList.remove('active');
+      appView.classList.add('active');
+      const ok = await checkStatus();
+      if (ok) {
+        if (!feed.children.length) addMsg('sys', 'Conectado ao JARVIS no seu computador.');
+        connectWS();
+      }
+    }
+
+    // Voice dictation using Web Speech API (works on Chrome Android & Safari iOS over HTTPS)
+    function toggleVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        coreHint.textContent = 'Ditado por voz não suportado neste navegador — use o teclado.';
+        textInput.focus();
+        return;
+      }
+      if (listening && recognition) {
+        recognition.stop();
+        return;
+      }
+      recognition = new SR();
+      recognition.lang = navigator.language || 'pt-BR';
+      recognition.interimResults = false;
+      recognition.onstart = () => {
+        listening = true;
+        coreBtn.classList.add('listening');
+        coreLabel.textContent = 'OUVINDO';
+        coreHint.textContent = 'Fale agora… toque novamente para parar';
+      };
+      recognition.onresult = (ev) => {
+        const transcript = ev.results[0][0].transcript;
+        if (transcript) sendCommand(transcript);
+      };
+      recognition.onerror = (ev) => {
+        coreHint.textContent = 'Erro no microfone: ' + ev.error;
+      };
+      recognition.onend = () => {
+        listening = false;
+        coreBtn.classList.remove('listening');
+        coreLabel.textContent = 'FALAR';
+        coreHint.textContent = 'Toque para ditar ou digite abaixo';
+      };
+      recognition.start();
+    }
+
+    document.getElementById('pair-save-btn').onclick = async () => {
+      const val = document.getElementById('pair-key-input').value.trim();
+      if (!val) return;
+      phoneKey = val;
+      localStorage.setItem(KEY_STORAGE, phoneKey);
+      document.getElementById('pair-key-input').value = '';
+      await showApp();
+    };
+
+    document.getElementById('send-btn').onclick = () => {
+      sendCommand(textInput.value);
+      textInput.value = '';
+    };
+    textInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { sendCommand(textInput.value); textInput.value = ''; }
+    });
+    document.getElementById('cam-input').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) uploadSnapshot(e.target.files[0]);
+      e.target.value = '';
+    });
+    coreBtn.onclick = toggleVoice;
+    document.querySelectorAll('.chip[data-cmd]').forEach((btn) => {
+      btn.onclick = () => sendCommand(btn.getAttribute('data-cmd'));
+    });
+    document.getElementById('refresh-chip').onclick = checkStatus;
+    document.getElementById('settings-btn').onclick = () => {
+      checkStatus();
+      settingsModal.classList.add('open');
+    };
+    document.getElementById('close-settings-btn').onclick = () => settingsModal.classList.remove('open');
+    document.getElementById('forget-key-btn').onclick = () => {
+      localStorage.removeItem(KEY_STORAGE);
+      phoneKey = '';
+      if (ws) { try { ws.close(); } catch (_) {} }
+      settingsModal.classList.remove('open');
+      setStatus('', 'OFFLINE');
+      showPair('');
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    const fromHash = getKeyFromHash();
+    if (fromHash) {
+      phoneKey = fromHash;
+      localStorage.setItem(KEY_STORAGE, phoneKey);
+    } else {
+      phoneKey = (localStorage.getItem(KEY_STORAGE) || '').trim();
+    }
+    if (phoneKey) showApp();
+    else showPair('');
+  </script>
+</body>
+</html>

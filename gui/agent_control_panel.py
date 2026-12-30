@@ -80,12 +80,21 @@ class AgentControlPanel(QWidget):
                 f"{p.get('user_id', '')}:{p.get('chat_id', '')}"
                 for p in pairs if isinstance(p, dict)))
         layout.addWidget(self._pairs)
+        try:
+            from core import secretstore
+            _token_note = (
+                "The bot token is protected with OS encryption in config/api_keys.json."
+                if secretstore.available()
+                else "No OS keystore available — the bot token is stored unencrypted in config/api_keys.json."
+            )
+        except Exception:
+            _token_note = "The bot token is stored in config/api_keys.json."
         info = QLabel("Exact numeric user ID and chat ID are both required. "
                       "Commands: /task agent text, /status task_id, /result task_id. "
                       "Voice: attach caption /task agent, then confirm the transcript. "
                       "Replies are private to the sender; start the bot privately first. "
                       "Telegram receives these messages; the task model may use external providers. "
-                      "The bot token is stored unencrypted in config/api_keys.json.")
+                      + _token_note)
         info.setWordWrap(True)
         layout.addWidget(info)
         row = QHBoxLayout()

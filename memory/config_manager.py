@@ -46,10 +46,143 @@ def _locked(fn):
     return wrapper
 
 
+_SECRET_TOP_KEYS = (
+    "gemini_api_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "elevenlabs_api_key",
+    "serpapi_key",
+    "tavily_api_key",
+    "phone_link_key",
+)
+
+_SECRET_DICT_PATHS = (
+    ("telegram_commands", "bot_token"),
+    ("telegram_calls", "api_hash"),
+    ("chatwoot", "api_token"),
+    ("postiz", "api_key"),
+    ("openclaw", "api_key"),
+    ("n8n", "api_key"),
+)
+
+_SECRET_PROVIDER_FIELDS = frozenset({"api_key", "key", "token", "secret"})
+
+
+def _secretstore():
+    from core import secretstore
+    return secretstore
+
+
+def _transform_nested_secrets(node, prefix: str, fn):
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            path = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, str) and k in _SECRET_PROVIDER_FIELDS:
+                out[k] = fn(v, path)
+            elif isinstance(v, (dict, list)):
+                out[k] = _transform_nested_secrets(v, path, fn)
+            else:
+                out[k] = v
+        return out
+    if isinstance(node, list):
+        return [_transform_nested_secrets(item, f"{prefix}[{i}]", fn) for i, item in enumerate(node)]
+    return node
+
+
+def _protect_value(value: str, name: str) -> str:
+    ss = _secretstore()
+    if not value or ss.is_protected(value):
+        return value
+    return ss.protect(value, name)
+
+
+def _reveal_value(value: str, name: str) -> str:
+    ss = _secretstore()
+    if not value or not ss.is_protected(value):
+        return value
+    return ss.reveal(value, name)
+
+
+def _apply_secret_transform(data: dict, fn) -> dict:
+    if not isinstance(data, dict):
+        return {}
+    out = dict(data)
+    for key in _SECRET_TOP_KEYS:
+        val = out.get(key)
+        if isinstance(val, str) and val:
+            out[key] = fn(val, key)
+    for section, key in _SECRET_DICT_PATHS:
+        sub = out.get(section)
+        if isinstance(sub, dict) and isinstance(sub.get(key), str) and sub[key]:
+            sub_copy = dict(sub)
+            sub_copy[key] = fn(sub[key], f"{section}.{key}")
+            out[section] = sub_copy
+    providers = out.get("providers")
+    if isinstance(providers, dict):
+        out["providers"] = _transform_nested_secrets(providers, "providers", fn)
+    return out
+
+
+def _protect_data(data: dict) -> dict:
+    """Return a copy of `data` with configured secret fields protected via secretstore."""
+    try:
+        return _apply_secret_transform(data, _protect_value)
+    except Exception:
+        return data
+
+
+def _reveal_data(data: dict) -> dict:
+    """Return a copy of `data` with protected secret fields decrypted in memory."""
+    try:
+        return _apply_secret_transform(data, _reveal_value)
+    except Exception:
+        return data
+
+
+@_locked
+def protect_stored_secrets() -> int:
+    """Upgrade plaintext secrets and rewrap legacy-ID values in api_keys.json.
+
+    Returns the number of fields newly protected or rewrapped.
+    """
+    ss = _secretstore()
+    if not ss.available() or not CONFIG_FILE.exists():
+        return 0
+    raw = _read_for_write()
+    changed = 0
+
+    def _upgrade(value: str, name: str) -> str:
+        nonlocal changed
+        if not value:
+            return value
+        if ss.is_protected(value):
+            rewrapped = ss.rewrap(value, name)
+            if rewrapped is not None:
+                changed += 1
+                return rewrapped
+            return value
+        protected = ss.protect(value, name)
+        if ss.is_protected(protected):
+            changed += 1
+            return protected
+        return value
+
+    upgraded = _apply_secret_transform(raw, _upgrade)
+    if changed:
+        _write_config(upgraded)
+    return changed
+
+
 def _write_config(data: dict) -> None:
     ensure_config_dir()
+    protected = _protect_data(data)
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=4), encoding="utf-8")
+    tmp.write_text(json.dumps(protected, indent=4), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     for attempt in range(20):
         try:
             os.replace(tmp, CONFIG_FILE)
@@ -103,7 +236,7 @@ def load_api_keys() -> dict:
     for attempt in range(3):
         try:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
+            return _reveal_data(data) if isinstance(data, dict) else {}
         except Exception as e:
             if attempt == 2:
                 # Plain text: an emoji here raised UnicodeEncodeError on a

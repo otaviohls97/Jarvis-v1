@@ -46,7 +46,8 @@ _MEMORY_PATH  = _BASE / "memory" / "long_term.json"
 
 def _load_config() -> dict:
     try:
-        return json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
+        from memory.config_manager import load_api_keys
+        return load_api_keys()
     except Exception:
         return {}
 

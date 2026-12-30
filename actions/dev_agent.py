@@ -26,8 +26,8 @@ MODEL_PLANNER    = gemini.SMART
 MODEL_WRITER     = gemini.SMART
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    from memory.config_manager import get_gemini_key
+    return get_gemini_key() or ""
 
 
 def _coding_provider() -> str:
@@ -303,18 +303,22 @@ def _open_vscode(project_dir: Path) -> bool:
         rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
         r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
     ]
+    import shutil as _shutil
     for cmd in vscode_candidates:
+        resolved = _shutil.which(cmd) or (cmd if Path(cmd).exists() else None)
+        if not resolved:
+            continue
         try:
             subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
+                [resolved, str(project_dir)],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
+                stderr=subprocess.DEVNULL,
             )
             time.sleep(1.5)
             print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
             return True
-        except Exception:
+        except Exception as e:
+            print(f"[DevAgent] ⚠️ Could not open VSCode via {resolved}: {e}")
             continue
     return False
 

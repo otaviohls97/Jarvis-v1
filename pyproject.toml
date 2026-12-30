@@ -1,0 +1,31 @@
+[project]
+name = "mark-lviii-jarvis"
+version = "58.0.0"
+description = "Cross-platform personal AI assistant with local agents, memory, voice, and private mobile companion."
+requires-python = ">=3.11"
+readme = "readme.md"
+license = { text = "CC-BY-NC-4.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["actions", "core", "dashboard", "gui", "memory", "providers", "tools"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "__pycache__",
+    "models",
+    "config",
+    "logs",
+]
+
+[tool.ruff.lint]
+# Start with high-signal correctness checks; expand gradually as legacy files are refactored.
+select = ["E9", "F63", "F7", "F82"]

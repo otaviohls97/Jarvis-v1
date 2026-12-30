@@ -74,67 +74,19 @@ UPLOADS_DIR = _make_uploads_dir()
 
 def _get_gemini_key() -> str | None:
     try:
-        import json as _json
-        with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
-            return _json.load(f).get("gemini_api_key")
+        from memory.config_manager import get_gemini_key
+        return get_gemini_key()
     except Exception:
         return None
 
-_KEY_CHARS = [c for c in (string.ascii_uppercase + string.digits)
-              if c not in ('O', 'I', 'L', '0', '1')]
-
-# ── AES-256-CBC ───────────────────────────────────────────────────────────────
-_AES_SALT = b'JARVIS-DASHBOARD-v1'
-
-
-# Rounds for the pairing key -> AES key derivation.
-#
-# WHY THIS IS NOT ONE ROUND OF SHA-256, WHICH IS WHAT IT WAS
-#     The pairing key is short because a person has to read it off a screen and
-#     type it into a phone. Eight characters from a 31-letter alphabet is about
-#     forty bits — fine against someone guessing at the login endpoint, which
-#     is rate limited below, and NOT fine against someone who captured one
-#     encrypted command and can guess offline as fast as their GPU allows.
-#
-#     At one round of SHA-256 that offline search is seconds. PBKDF2 at 200k
-#     rounds makes each guess about five orders of magnitude more expensive
-#     while costing this server ~80 ms once per session, at pairing time, where
-#     nobody is waiting on a millisecond.
-_KDF_ROUNDS = 200_000
-
-
-def _derive_key(session_key: str) -> bytes:
-    """Pairing key → 32-byte AES-256 key, deliberately slowly. See _KDF_ROUNDS."""
-    return hashlib.pbkdf2_hmac(
-        "sha256", session_key.encode("utf-8"), _AES_SALT, _KDF_ROUNDS, dklen=32
-    )
-
-
-def _decrypt(aes_key: bytes, enc_b64: str) -> str:
-    """Decrypt base64(nonce[12] ‖ ciphertext‖tag) with AES-256-GCM.
-
-    GCM RATHER THAN THE CBC THIS REPLACES
-        CBC has no authentication. It hides a message and does nothing to stop
-        one being CHANGED: an attacker on the same network can flip bits in the
-        ciphertext and the server decrypts whatever falls out, with no way to
-        tell. For a channel whose whole purpose is carrying commands to an
-        assistant that opens applications and sends messages, "the text was
-        secret" is the smaller half of what matters — "the text is the one that
-        was sent" is the other half, and CBC never provided it.
-
-        GCM authenticates as it decrypts. A single altered byte raises
-        InvalidTag and the request is refused rather than obeyed.
-
-    The old CBC path is not kept as a fallback on purpose. An attacker who can
-    choose which format the server accepts can simply choose the weak one, and
-    a downgrade left available is a downgrade that will be used.
-    """
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    raw = base64.b64decode(enc_b64)
-    if len(raw) < 13:
-        raise ValueError("ciphertext too short to contain a nonce")
-    nonce, payload = raw[:12], raw[12:]
-    return AESGCM(aes_key).decrypt(nonce, payload, None).decode("utf-8")
+from dashboard.auth import (
+    AES_SALT as _AES_SALT,
+    KDF_ROUNDS as _KDF_ROUNDS,
+    KEY_CHARS as _KEY_CHARS,
+    LoginThrottle as _Throttle,
+    decrypt_payload as _decrypt,
+    derive_key as _derive_key,
+)
 
 
 _BLOCK_CACHE = None
@@ -503,10 +455,11 @@ def _ensure_network_access(*ports: int) -> None:
     try:  # ufw
         r = subprocess.run(["ufw", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         if "active" in r.stdout.lower():
-            if _privileged(["ufw", "allow", f"{port}/tcp"]):
-                print(f"[Dashboard] ufw: port {port} allowed.")
-            else:
-                print(f"[Dashboard] Run manually:  sudo ufw allow {port}/tcp")
+            for port in ports:
+                if _privileged(["ufw", "allow", f"{port}/tcp"]):
+                    print(f"[Dashboard] ufw: port {port} allowed.")
+                else:
+                    print(f"[Dashboard] Run manually:  sudo ufw allow {port}/tcp")
             return
     except FileNotFoundError:
         pass
@@ -516,12 +469,17 @@ def _ensure_network_access(*ports: int) -> None:
             ["firewall-cmd", "--state"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
         )
         if "running" in r.stdout.lower():
-            ok = (_privileged(["firewall-cmd", "--add-port", f"{port}/tcp", "--permanent"])
-                  and _privileged(["firewall-cmd", "--reload"]))
-            if ok:
-                print(f"[Dashboard] firewalld: port {port} allowed.")
+            all_ok = True
+            for port in ports:
+                if _privileged(["firewall-cmd", "--add-port", f"{port}/tcp", "--permanent"]):
+                    print(f"[Dashboard] firewalld: port {port} allowed.")
+                else:
+                    all_ok = False
+                    print(f"[Dashboard] Run manually:  sudo firewall-cmd --add-port={port}/tcp --permanent")
+            if all_ok:
+                _privileged(["firewall-cmd", "--reload"])
             else:
-                print(f"[Dashboard] Run manually:  sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload")
+                print("[Dashboard] Then run:  sudo firewall-cmd --reload")
             return
     except FileNotFoundError:
         pass
@@ -529,10 +487,11 @@ def _ensure_network_access(*ports: int) -> None:
     try:  # iptables (not persistent but works until reboot)
         r = subprocess.run(["iptables", "-L", "INPUT", "-n"], capture_output=True, timeout=5)
         if r.returncode == 0:
-            if _privileged(["iptables", "-A", "INPUT", "-p", "tcp", "--dport", str(port), "-j", "ACCEPT"]):
-                print(f"[Dashboard] iptables: port {port} opened.")
-            else:
-                print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
+            for port in ports:
+                if _privileged(["iptables", "-A", "INPUT", "-p", "tcp", "--dport", str(port), "-j", "ACCEPT"]):
+                    print(f"[Dashboard] iptables: port {port} opened.")
+                else:
+                    print(f"[Dashboard] Run manually:  sudo iptables -A INPUT -p tcp --dport {port} -j ACCEPT")
     except FileNotFoundError:
         pass  # no iptables means firewall is probably off — nothing to do
 
@@ -684,38 +643,6 @@ _LOGIN_WINDOW      = 300.0      # seconds the counter looks back over
 _LOGIN_LOCKOUT     = 300.0      # seconds an address waits after using them up
 
 
-class _Throttle:
-    """Failed-attempt counter, per client address.
-
-    Deliberately tiny and in memory: it protects a pairing key that is itself
-    only alive for ten minutes, so nothing here needs to survive a restart.
-    Successful logins clear the count, which keeps a household on one address
-    from locking itself out because somebody fumbled the code once.
-    """
-
-    def __init__(self):
-        self._fails: dict[str, list[float]] = {}
-        self._lock = threading.Lock()
-
-    def blocked_for(self, who: str) -> float:
-        """Seconds this address must wait, or 0."""
-        now = time.time()
-        with self._lock:
-            tries = [t for t in self._fails.get(who, []) if now - t < _LOGIN_WINDOW]
-            self._fails[who] = tries
-            if len(tries) < _LOGIN_MAX_TRIES:
-                return 0.0
-            return max(0.0, _LOGIN_LOCKOUT - (now - tries[-1]))
-
-    def record_failure(self, who: str) -> None:
-        with self._lock:
-            self._fails.setdefault(who, []).append(time.time())
-
-    def clear(self, who: str) -> None:
-        with self._lock:
-            self._fails.pop(who, None)
-
-
 class DashboardServer:
 
     def __init__(self):
@@ -779,11 +706,9 @@ class DashboardServer:
             automatically and you will have to accept it once per device.
         """
         try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if not _json.load(f).get("dashboard_https"):
-                    return False
+            from memory.config_manager import load_api_keys
+            if not load_api_keys().get("dashboard_https"):
+                return False
         except Exception:
             return False
         certs = BASE_DIR / "config" / "certs"
@@ -868,6 +793,153 @@ class DashboardServer:
         def _who(req: Request) -> str:
             """The client address a throttle counts against."""
             return (getattr(getattr(req, "client", None), "host", "") or "unknown")
+
+        def _phone_auth(req: Request) -> bool:
+            from core import phone_link
+            key = req.headers.get(phone_link.HEADER, "").strip()
+            if key and phone_link.verify(key):
+                return True
+            return _auth(req)
+
+        def _is_local_or_admin(req: Request) -> bool:
+            from core import phone_link
+            if phone_link.is_local(req.headers):
+                return True
+            return _auth(req)
+
+        @app.get("/phone", response_class=HTMLResponse)
+        async def phone_page():
+            phone_html = STATIC_DIR / "phone.html"
+            if phone_html.exists():
+                return HTMLResponse(phone_html.read_text(encoding="utf-8"))
+            return HTMLResponse("Phone UI not found", status_code=404)
+
+        @app.get("/manifest.webmanifest")
+        async def phone_manifest():
+            path = STATIC_DIR / "manifest.webmanifest"
+            if path.exists():
+                return FileResponse(str(path), media_type="application/manifest+json")
+            return JSONResponse({"error": "Not found"}, status_code=404)
+
+        @app.get("/sw.js")
+        async def phone_sw():
+            path = STATIC_DIR / "sw.js"
+            if path.exists():
+                return FileResponse(str(path), media_type="application/javascript")
+            return JSONResponse({"error": "Not found"}, status_code=404)
+
+        @app.get("/icon.svg")
+        async def phone_icon():
+            path = STATIC_DIR / "icon.svg"
+            if path.exists():
+                return FileResponse(str(path), media_type="image/svg+xml")
+            return JSONResponse({"error": "Not found"}, status_code=404)
+
+        @app.get("/api/phone/status")
+        async def phone_status_ep(req: Request):
+            if not _phone_auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import phone_link
+            info = phone_link.status()
+            return JSONResponse({
+                "ok": True,
+                "paired": info["paired"],
+                "transport": info["transport"],
+                "public_url": info["public_url"],
+                "clients": len(self._clients),
+            })
+
+        @app.post("/api/phone/command")
+        async def phone_command_ep(req: Request):
+            if not _phone_auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core import phone_link
+            if not phone_link.phone_origin_allowed(
+                req.headers.get("origin"),
+                req.headers.get("host"),
+                relayed=not phone_link.is_local(req.headers),
+            ):
+                return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+            body = await req.json()
+            text = str(body.get("text") or "").strip()
+            if not text:
+                return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
+            await self._command_queue.put(text)
+            if self._wake_callback:
+                self._wake_callback()
+            return JSONResponse({"ok": True})
+
+        @app.post("/api/phone/pair")
+        async def phone_pair_ep(req: Request):
+            if not _is_local_or_admin(req):
+                return JSONResponse({"error": "Forbidden"}, status_code=403)
+            from core import phone_link
+            key = phone_link.pair()
+            info = phone_link.status()
+            base_url = info["public_url"] or self.get_url()
+            return JSONResponse({
+                "ok": True,
+                "key": key,
+                "url": phone_link.pairing_url(base_url, key),
+                "transport": info["transport"],
+            })
+
+        @app.post("/api/phone/unpair")
+        async def phone_unpair_ep(req: Request):
+            if not _is_local_or_admin(req):
+                return JSONResponse({"error": "Forbidden"}, status_code=403)
+            from core import phone_link
+            phone_link.unpair()
+            for ws_client in list(self._clients):
+                try:
+                    await ws_client.close(code=4001)
+                except Exception:
+                    pass
+            return JSONResponse({"ok": True, "paired": False})
+
+        @app.post("/api/phone/tunnel")
+        async def phone_tunnel_ep(req: Request):
+            if not _is_local_or_admin(req):
+                return JSONResponse({"error": "Forbidden"}, status_code=403)
+            from core import phone_link
+            body = await req.json()
+            provider = str(body.get("provider") or "tailscale").strip().lower()
+            action = str(body.get("action") or "start").strip().lower()
+            target_port = SECURE_PORT if self._ssl_enabled() else PORT
+            if action == "stop":
+                if provider == "cloudflared":
+                    stopped = phone_link.stop_cloudflared()
+                else:
+                    stopped = phone_link.stop_tailscale()
+                return JSONResponse({"ok": True, "stopped": stopped})
+            if provider == "cloudflared":
+                res = await asyncio.get_running_loop().run_in_executor(
+                    None, phone_link.start_cloudflared, target_port
+                )
+            else:
+                res = await asyncio.get_running_loop().run_in_executor(
+                    None, phone_link.serve_tailscale, target_port
+                )
+            return JSONResponse({"ok": res.get("state") == "ready", **res})
+
+        if _UPLOAD_OK:
+            @app.post("/api/phone/snapshot")
+            async def phone_snapshot_ep(req: Request, file: UploadFile = FastAPIFile(...)):
+                if not _phone_auth(req):
+                    return JSONResponse({"error": "Unauthorized"}, status_code=401)
+                form = await req.form()
+                question = str(form.get("question") or "").strip()
+                safe = _safe_filename(file.filename or "phone_snapshot.jpg")
+                dest = UPLOADS_DIR / f"phone_{int(time.time())}_{safe}"
+                data = await file.read()
+                if len(data) > 25 * 1024 * 1024:
+                    return JSONResponse({"error": "Image too large (max 25 MB)"}, status_code=413)
+                dest.write_bytes(data)
+                prompt = question or "Analyze this image sent from my phone."
+                await self._command_queue.put(f"[Phone image: {dest}] {prompt}")
+                if self._wake_callback:
+                    self._wake_callback()
+                return JSONResponse({"ok": True, "filename": dest.name, "size": len(data)})
 
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
@@ -1166,9 +1238,11 @@ class DashboardServer:
             return FileResponse(str(path), filename=safe)
 
         @app.websocket("/ws")
-        async def ws_ep(websocket: WebSocket, token: str = ""):
+        async def ws_ep(websocket: WebSocket, token: str = "", phone_key: str = ""):
+            from core import phone_link
             tok = token.strip()
-            if not _valid(tok):
+            pk = phone_key.strip()
+            if not (_valid(tok) or (pk and phone_link.verify(pk))):
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
@@ -1248,11 +1322,9 @@ class DashboardServer:
         # Only make a certificate if HTTPS was actually asked for. Generating
         # one nobody uses just leaves a private key on disk.
         try:
-            import json as _json
-            with open(BASE_DIR / "config" / "api_keys.json", "r",
-                      encoding="utf-8") as f:
-                if _json.load(f).get("dashboard_https"):
-                    _ensure_certs()
+            from memory.config_manager import load_api_keys
+            if load_api_keys().get("dashboard_https"):
+                _ensure_certs()
         except Exception:
             pass
 

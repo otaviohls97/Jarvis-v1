@@ -514,9 +514,8 @@ class MainWindow(QMainWindow):
             # Reuse camera index detected by screen_processor (cached in api_keys.json)
             cam_idx = 0
             try:
-                import json as _j
-                cfg = _j.loads((CONFIG_DIR / "api_keys.json").read_text())
-                cam_idx = int(cfg.get("camera_index", 0))
+                from memory.config_manager import load_api_keys as _load_cfg
+                cam_idx = int(_load_cfg().get("camera_index", 0))
             except Exception:
                 pass
             try:

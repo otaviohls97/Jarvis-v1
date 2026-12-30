@@ -37,7 +37,8 @@ def get_base_dir() -> Path:
 
 
 BASE_DIR    = get_base_dir()
-CONFIG_PATH = BASE_DIR / "config" / "api_keys.json"
+from core.paths import api_keys_file as _api_keys_file
+CONFIG_PATH = _api_keys_file()
 
 _DEFAULTS = {
     "llm_url":      "http://localhost:11434",
@@ -54,7 +55,8 @@ def get_llm_provider() -> str:
 
 def _load_config() -> dict:
     try:
-        return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        from memory.config_manager import load_api_keys
+        return load_api_keys()
     except Exception:
         return {}
 
@@ -99,8 +101,12 @@ def ensure_ollama_running(timeout: int = 15) -> bool:
         return True
 
     print("[LLM] Ollama not running — launching 'ollama serve'…")
+    log_handle = None
     try:
-        kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        log_dir = BASE_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_handle = open(log_dir / "ollama.log", "a", encoding="utf-8")
+        kwargs: dict = {"stdout": log_handle, "stderr": subprocess.STDOUT}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         subprocess.Popen(["ollama", "serve"], **kwargs)
@@ -110,6 +116,9 @@ def ensure_ollama_running(timeout: int = 15) -> bool:
     except Exception as e:
         print(f"[LLM] Could not launch Ollama: {e}")
         return False
+    finally:
+        if log_handle is not None:
+            log_handle.close()
 
     deadline = time.time() + timeout
     while time.time() < deadline:

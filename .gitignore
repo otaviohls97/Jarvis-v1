@@ -53,8 +53,14 @@ ENV/
 Thumbs.db
 desktop.ini
 
+# ── Local mobile companion pairing state ─────────────────────────────────────
+config/phone.key
+config/phone.port
+
 # ── Runtime output ────────────────────────────────────────────────────────────
 *.log
 logs/
 downloads/
 screenshots/
+.pytest_cache/
+.ruff_cache/

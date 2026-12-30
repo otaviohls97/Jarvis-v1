@@ -78,7 +78,8 @@ if getattr(sys, "frozen", False):
 else:
     _BASE = Path(__file__).resolve().parent.parent
 
-_KEY_FILE = _BASE / "config" / "api_keys.json"
+from core.paths import api_keys_file as _api_keys_file
+_KEY_FILE = _api_keys_file()
 
 # Ladders, tried left to right. Change a model HERE and the whole app follows.
 FAST = "fast"      # short classification, extraction, one-line decisions
@@ -382,8 +383,8 @@ def api_key(refresh: bool = False) -> str:
         if _cached_key is not None and not refresh:
             return _cached_key
         try:
-            data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
-            new_key = str(data.get("gemini_api_key") or "")
+            from memory.config_manager import get_gemini_key
+            new_key = str(get_gemini_key() or "")
         except Exception:
             new_key = ""
         if _cached_key is not None and new_key != _cached_key:
