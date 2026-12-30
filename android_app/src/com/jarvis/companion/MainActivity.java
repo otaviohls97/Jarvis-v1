@@ -94,11 +94,16 @@ public class MainActivity extends Activity {
     private TextToSpeech offlineTts;
     private volatile boolean offlineTtsReady = false;
     private SpeechRecognizer offlineStt;
+    private android.content.BroadcastReceiver bgCommandReceiver;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
@@ -176,6 +181,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         requestRuntimePermissions();
+        registerBgReceiver();
 
         String saved = prefs.getString(KEY_SERVER_URL, "").trim();
         if (saved.isEmpty()) {
@@ -185,12 +191,37 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void requestRuntimePermissions() {
-        String[] wanted = {
-                Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.READ_CALENDAR
+    private void registerBgReceiver() {
+        bgCommandReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String cmd = intent != null ? intent.getStringExtra(JarvisBackgroundService.EXTRA_COMMAND) : null;
+                if (cmd != null && !cmd.trim().isEmpty()) {
+                    try {
+                        JSONObject payload = new JSONObject();
+                        payload.put("command", cmd.trim());
+                        invokeJsCallback("window.__jarvisBgCommand", payload);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
         };
+        IntentFilter filter = new IntentFilter(JarvisBackgroundService.ACTION_BG_COMMAND);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(bgCommandReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(bgCommandReceiver, filter);
+        }
+    }
+
+    private void requestRuntimePermissions() {
+        List<String> wanted = new ArrayList<>();
+        wanted.add(Manifest.permission.CAMERA);
+        wanted.add(Manifest.permission.RECORD_AUDIO);
+        wanted.add(Manifest.permission.READ_CALENDAR);
+        if (Build.VERSION.SDK_INT >= 33) {
+            wanted.add("android.permission.POST_NOTIFICATIONS");
+        }
         List<String> missing = new ArrayList<>();
         for (String p : wanted) {
             if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
@@ -1039,6 +1070,53 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        // ── Background Wake-Word Listening ("Jarvis" on any screen / locked) ──
+
+        @JavascriptInterface
+        public boolean isBackgroundListening() {
+            return JarvisBackgroundService.isRunning();
+        }
+
+        @JavascriptInterface
+        public String setBackgroundListening(boolean enabled) {
+            try {
+                Intent svc = new Intent(MainActivity.this, JarvisBackgroundService.class);
+                if (enabled) {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        return "Conceda a permissão de microfone primeiro.";
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(svc);
+                    } else {
+                        startService(svc);
+                    }
+                    prefs.edit().putBoolean("bg_listen_enabled", true).apply();
+                    return "Escuta em segundo plano ativada. Diga \"Jarvis\" a qualquer momento.";
+                } else {
+                    stopService(svc);
+                    prefs.edit().putBoolean("bg_listen_enabled", false).apply();
+                    return "Escuta em segundo plano desativada.";
+                }
+            } catch (Exception e) {
+                return "Erro ao configurar segundo plano: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public void requestBatteryOptimizationExemption() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        }
     }
 
     private void ensureOfflineTts(final Runnable afterReady) {
@@ -1068,6 +1146,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (bgCommandReceiver != null) {
+            try { unregisterReceiver(bgCommandReceiver); } catch (Exception ignored) {}
+            bgCommandReceiver = null;
+        }
         if (offlineStt != null) {
             try { offlineStt.destroy(); } catch (Exception ignored) {}
             offlineStt = null;

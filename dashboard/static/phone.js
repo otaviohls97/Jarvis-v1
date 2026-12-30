@@ -1112,6 +1112,37 @@
   }
   refreshDeviceContextStatus(false);
 
+  // Background wake-word ("Jarvis" on any screen / locked)
+  window.__jarvisBgCommand = (payload) => {
+    const cmd = payload && payload.command ? String(payload.command).trim() : '';
+    if (!cmd) return;
+    sendCommand(cmd, { forceSpeak: true });
+  };
+  if ($('bg-listen-toggle')) {
+    if (window.JarvisAndroid && window.JarvisAndroid.isBackgroundListening) {
+      $('bg-listen-toggle').checked = !!window.JarvisAndroid.isBackgroundListening();
+    }
+    $('bg-listen-toggle').onchange = (e) => {
+      const el = $('bg-listen-status');
+      if (!window.JarvisAndroid || !window.JarvisAndroid.setBackgroundListening) {
+        if (el) el.textContent = 'Escuta em segundo plano disponível apenas no APK Android.';
+        e.target.checked = false;
+        return;
+      }
+      const msg = window.JarvisAndroid.setBackgroundListening(!!e.target.checked);
+      if (el) el.textContent = msg;
+    };
+  }
+  if ($('bg-battery-btn')) {
+    $('bg-battery-btn').onclick = () => {
+      if (window.JarvisAndroid && window.JarvisAndroid.requestBatteryOptimizationExemption) {
+        window.JarvisAndroid.requestBatteryOptimizationExemption();
+      } else if ($('bg-listen-status')) {
+        $('bg-listen-status').textContent = 'Disponível apenas no APK Android.';
+      }
+    };
+  }
+
   if ($('gemma-dl-btn')) {
     $('gemma-dl-btn').onclick = () => {
       const url = ($('gemma-dl-url') && $('gemma-dl-url').value.trim()) || '';
