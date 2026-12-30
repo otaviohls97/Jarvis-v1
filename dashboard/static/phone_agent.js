@@ -492,7 +492,69 @@
     };
   }
 
+  async function syncCreatorWithPC(apiFn) {
+    const cats = ['identity', 'preferences', 'projects', 'relationships', 'wishes', 'notes'];
+    const memoryDict = {};
+    cats.forEach((c) => { memoryDict[c] = {}; });
+    for (const m of mem.memories) {
+      const cat = cats.includes(m.category) ? m.category : 'notes';
+      if (!m.key || !m.value) continue;
+      memoryDict[cat][m.key] = { value: m.value, updated: m.updated || nowIso() };
+    }
+    const payload = {
+      memory: memoryDict,
+      events: mem.events.slice(0, 80),
+      tasks: mem.mobile_tasks.slice(0, 80),
+    };
+    const data = await apiFn('/api/creator/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    // LWW merge returned merged_memory back into Creator local memory
+    const byKey = new Map();
+    for (const m of mem.memories) {
+      byKey.set(`${m.category}:${m.key}`, Object.assign({}, m, { synced: true }));
+    }
+    const merged = (data && data.merged_memory) || {};
+    const pcMemories = [];
+    for (const cat of cats) {
+      const bucket = merged[cat] || {};
+      for (const [k, entry] of Object.entries(bucket)) {
+        const val = entry && typeof entry === 'object' ? String(entry.value || '') : String(entry || '');
+        const upd = entry && typeof entry === 'object' ? String(entry.updated || '') : '';
+        if (!val) continue;
+        pcMemories.push({ category: cat, key: k, value: val, updated: upd });
+        const sig = `${cat}:${k}`;
+        const prev = byKey.get(sig);
+        if (!prev || !prev.updated || (upd && upd >= prev.updated)) {
+          byKey.set(sig, { category: cat, key: k, value: val, updated: upd, synced: true });
+        }
+      }
+    }
+    mem.memories = Array.from(byKey.values()).sort((a, b) => (b.updated || '').localeCompare(a.updated || '')).slice(0, 200);
+    mem.events.forEach((e) => { e.synced = true; });
+    mem.mobile_tasks.forEach((t) => { t.synced = true; });
+    mem.pc_snapshot = Object.assign({}, mem.pc_snapshot, {
+      pc_memories: pcMemories,
+      running_tasks: Array.isArray(data.tasks) ? data.tasks.filter((t) => t.status === 'running') : [],
+      completed_tasks: Array.isArray(data.tasks) ? data.tasks.filter((t) => t.status === 'done' || t.status === 'completed') : [],
+    });
+    mem.last_sync = data.synced_at || nowIso();
+    persistMem();
+    return Object.assign({}, data, {
+      received: {
+        memories: (data.stats && data.stats.added_from_remote || 0) + (data.stats && data.stats.updated_from_remote || 0),
+        events: Array.isArray(data.events) ? data.events.length : 0,
+        mobile_tasks: Array.isArray(data.tasks) ? data.tasks.length : 0,
+      },
+    });
+  }
+
   async function syncWithPC(apiFn) {
+    if (window.JARVIS_CREATOR_MODE) {
+      return syncCreatorWithPC(apiFn);
+    }
     const payload = {
       memories: mem.memories.filter((m) => !m.synced).map(({ category, key, value, updated }) => ({
         category, key, value, updated,

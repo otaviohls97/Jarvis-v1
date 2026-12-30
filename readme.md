@@ -35,11 +35,15 @@ Conecte o celular ao **Jarvis** pela rede local ou pela internet, mantendo **tod
   3. **Memória**: consulta, busca, adição e remoção de memórias direto no `long_term.json` do PC (com bloqueio automático de senhas, tokens, códigos e números de cartão), além do status de tarefas em segundo plano.
   4. **Rotinas & Tarefas Ensinadas**: criação, execução e exclusão de rotinas multi-etapas (`memory/phone_routines.json`) e macros ensinadas (`memory/phone_taught.json`).
   5. **Ajustes**: status da conexão/túnel, seletor dos 30 idiomas sincronizado com o PC, opções de voz, aparência/temas (`Indigo`, `Cyan`, `Emerald`, `Amber`) e desconexão segura.
-- **APK Android assinado** (`android_app/jarvis-companion.apk`, Android 8.0+, `minSdkVersion 26`, `targetSdkVersion 34`, assinatura v2/v3).
-- **Download direto do APK**: https://raw.githubusercontent.com/otaviohls97/Jarvis-v1/main/android_app/jarvis-companion.apk
-- **Recompilar o APK localmente**:
+- **APK Android assinado — Jarvis Companion** (`android_app/jarvis-companion.apk`, pacote `com.jarvis.companion`, Android 8.0+, `minSdkVersion 26`, `targetSdkVersion 34`, assinatura v2/v3).
+- **Download direto (Jarvis Companion)**: https://raw.githubusercontent.com/otaviohls97/Jarvis-v1/main/android_app/jarvis-companion.apk
+- **APK Android assinado — Jarvis Creator (Nível 5 + Gemma + sync LWW)** (`android_creator/jarvis-creator.apk`, pacote `com.jarvis.creator`, instalável em paralelo com o Companion):
+  - **Download direto (Jarvis Creator)**: https://raw.githubusercontent.com/otaviohls97/Jarvis-v1/main/android_creator/jarvis-creator.apk
+  - Espelha todos os comandos, diretrizes e permissões de Nível 5 do Jarvis PC, utiliza **Gemma (`gemma-4-E4B-it-Q4_K_M`)** no lugar do Ollama (download e configuração automáticos após inserir a API do Google) e mescla memória simultaneamente com o PC via `POST /api/creator/sync`.
+- **Recompilar os APKs localmente**:
   ```bash
   bash android_app/build_apk.sh
+  bash android_creator/build_apk.sh
   ```
 
 ### 4. Conexão Remota Privada
