@@ -76,8 +76,8 @@
     const feed = $('feed');
     feed.appendChild(el);
     feed.scrollTop = feed.scrollHeight;
-    if (window.JarvisMindMap && (kind === 'me' || kind === 'user' || kind === 'ai' || kind === 'jarvis')) {
-      const role = (kind === 'me' || kind === 'user') ? 'user' : 'assistant';
+    if (window.JarvisMindMap && (kind === 'u' || kind === 'me' || kind === 'user' || kind === 'j' || kind === 'ai' || kind === 'jarvis')) {
+      const role = (kind === 'u' || kind === 'me' || kind === 'user') ? 'user' : 'assistant';
       try {
         window.JarvisMindMap.learnFromTurn(role, text, { api: (typeof api === 'function' ? api : null) });
       } catch (_) {}
