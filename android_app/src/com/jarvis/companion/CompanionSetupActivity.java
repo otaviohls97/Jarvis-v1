@@ -81,6 +81,9 @@ public class CompanionSetupActivity extends Activity {
     private SharedPreferences prefs;
     private EditText nameInput;
     private EditText emailInput;
+    private EditText phoneInput;
+    private EditText otpCodeInput;
+    private TextView smsStatus;
     private EditText apiKeyInput;
     private EditText serverInput;
     private EditText pairingInput;
@@ -91,6 +94,8 @@ public class CompanionSetupActivity extends Activity {
     private final Button[] levelBtns = new Button[4];
 
     private int requestedLevel = 1;
+    private String verifiedPhone = "";
+    private String phoneVerifyToken = "";
     private String bioPublicKeyPem = "";
     private String voiceWavB64 = "";
     private volatile boolean recording = false;
@@ -174,6 +179,24 @@ public class CompanionSetupActivity extends Activity {
         pairingInput = makeInput("Chave de pareamento do PC", prefs.getString(KEY_PAIRING_KEY, ""), true);
         c1.addView(pairingInput);
         root.addView(c1, cardParams());
+
+        LinearLayout cSms = makeCard();
+        cSms.addView(makeSectionTitle("1b. Telefone (Verificação por SMS)"));
+        phoneInput = makeInput("Telefone com DDD (ex.: +5511999998888)", prefs.getString("companion_phone", ""), false);
+        phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
+        cSms.addView(phoneInput);
+        Button sendOtpBtn = makeStyledButton("Enviar código SMS", 0xFF1E293B, 0xFF38BDF8);
+        sendOtpBtn.setOnClickListener(v -> sendSmsOtp());
+        cSms.addView(sendOtpBtn);
+        otpCodeInput = makeInput("Código SMS de 6 dígitos", "", false);
+        otpCodeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        cSms.addView(otpCodeInput);
+        Button verifyOtpBtn = makeStyledButton("Verificar código SMS", 0xFF1E293B, 0xFF34D399);
+        verifyOtpBtn.setOnClickListener(v -> verifySmsOtp());
+        cSms.addView(verifyOtpBtn);
+        smsStatus = makeStatus("Status: aguardando verificação via SMS");
+        cSms.addView(smsStatus);
+        root.addView(cSms, cardParams());
 
         LinearLayout c2 = makeCard();
         c2.addView(makeSectionTitle("2. Impressão Digital"));
@@ -398,6 +421,136 @@ public class CompanionSetupActivity extends Activity {
         return u;
     }
 
+    private void sendSmsOtp() {
+        String baseUrl = normalizeBase(serverInput.getText().toString());
+        String pairingKey = pairingInput.getText().toString().trim();
+        String phone = phoneInput.getText().toString().trim();
+        if (baseUrl.isEmpty()) {
+            smsStatus.setTextColor(0xFFF87171);
+            smsStatus.setText("Informe o endereço do Jarvis PC primeiro.");
+            return;
+        }
+        if (phone.isEmpty()) {
+            smsStatus.setTextColor(0xFFF87171);
+            smsStatus.setText("Informe seu número de telefone com DDD.");
+            return;
+        }
+        smsStatus.setTextColor(0xFF38BDF8);
+        smsStatus.setText("Enviando código SMS...");
+        new Thread(() -> {
+            String msg = "Falha ao enviar SMS.";
+            boolean ok = false;
+            HttpURLConnection conn = null;
+            try {
+                JSONObject reqBody = new JSONObject();
+                reqBody.put("phone", phone);
+                conn = (HttpURLConnection) new URL(baseUrl + "/api/companion/otp/send").openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                if (!pairingKey.isEmpty()) conn.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(reqBody.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                JSONObject resp = new JSONObject(sb.toString());
+                if (code >= 200 && code < 300 && resp.optBoolean("ok")) {
+                    ok = true;
+                    msg = "Código SMS enviado para " + resp.optString("phone", phone) + "!";
+                } else {
+                    msg = resp.optString("error", msg);
+                }
+            } catch (Exception e) {
+                msg = "Erro de conexão ao enviar SMS.";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            final boolean sentOk = ok;
+            final String finalMsg = msg;
+            runOnUiThread(() -> {
+                smsStatus.setTextColor(sentOk ? 0xFF34D399 : 0xFFF87171);
+                smsStatus.setText(finalMsg);
+            });
+        }).start();
+    }
+
+    private void verifySmsOtp() {
+        String baseUrl = normalizeBase(serverInput.getText().toString());
+        String pairingKey = pairingInput.getText().toString().trim();
+        String phone = phoneInput.getText().toString().trim();
+        String codeStr = otpCodeInput.getText().toString().trim();
+        if (baseUrl.isEmpty() || phone.isEmpty() || codeStr.length() != 6) {
+            smsStatus.setTextColor(0xFFF87171);
+            smsStatus.setText("Informe o endereço do PC, telefone e código de 6 dígitos.");
+            return;
+        }
+        smsStatus.setTextColor(0xFF38BDF8);
+        smsStatus.setText("Verificando código SMS...");
+        new Thread(() -> {
+            String msg = "Código inválido.";
+            boolean ok = false;
+            String vPhone = "";
+            String vToken = "";
+            HttpURLConnection conn = null;
+            try {
+                JSONObject reqBody = new JSONObject();
+                reqBody.put("phone", phone);
+                reqBody.put("code", codeStr);
+                conn = (HttpURLConnection) new URL(baseUrl + "/api/companion/otp/verify").openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                if (!pairingKey.isEmpty()) conn.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(reqBody.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                java.io.InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                JSONObject resp = new JSONObject(sb.toString());
+                if (code >= 200 && code < 300 && resp.optBoolean("verified")) {
+                    ok = true;
+                    vPhone = resp.optString("phone", phone);
+                    vToken = resp.optString("verification_token", "");
+                    msg = "Telefone verificado ✓ (" + vPhone + ")";
+                } else {
+                    msg = resp.optString("error", msg);
+                }
+            } catch (Exception e) {
+                msg = "Erro de conexão ao verificar SMS.";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            final boolean vOk = ok;
+            final String fp = vPhone;
+            final String ft = vToken;
+            final String finalMsg = msg;
+            runOnUiThread(() -> {
+                if (vOk) {
+                    verifiedPhone = fp;
+                    phoneVerifyToken = ft;
+                    prefs.edit().putString("companion_phone", fp).apply();
+                }
+                smsStatus.setTextColor(vOk ? 0xFF34D399 : 0xFFF87171);
+                smsStatus.setText(finalMsg);
+            });
+        }).start();
+    }
+
     private void submitAccessRequest() {
         String name = nameInput.getText().toString().trim();
         String email = emailInput.getText().toString().trim();
@@ -427,6 +580,7 @@ public class CompanionSetupActivity extends Activity {
         prefs.edit()
                 .putString(KEY_USER_NAME, name)
                 .putString(KEY_USER_EMAIL, email)
+                .putString("companion_phone", verifiedPhone.isEmpty() ? phoneInput.getText().toString().trim() : verifiedPhone)
                 .putString(KEY_API_KEY, apiKey)
                 .putString(KEY_SERVER_BASE, baseUrl)
                 .putString(KEY_PAIRING_KEY, pairingKey)
@@ -446,6 +600,8 @@ public class CompanionSetupActivity extends Activity {
             body.put("user_id", name.toLowerCase().replaceAll("[^a-z0-9]+", "_"));
             body.put("name", name);
             body.put("email", email);
+            body.put("phone", verifiedPhone.isEmpty() ? phoneInput.getText().toString().trim() : verifiedPhone);
+            if (!phoneVerifyToken.isEmpty()) body.put("phone_verification_token", phoneVerifyToken);
             body.put("requested_level", safeLevel);
             body.put("device_id", prefs.getString(KEY_DEVICE_ID, "companion-android"));
             body.put("gemini_api_key", apiKey);

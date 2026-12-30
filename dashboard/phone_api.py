@@ -1460,6 +1460,55 @@ def build_phone_router(
 
     # ── Companion access requests (ONLY Levels 1–4, approved by Creator) ──────
 
+    # ── Companion SMS OTP Verification (capcom6/android-sms-gateway) ──────────
+
+    @router.get("/api/companion/otp/status")
+    async def companion_otp_status_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import sms_otp
+
+        return JSONResponse(sms_otp.public_status())
+
+    @router.post("/api/companion/otp/send")
+    async def companion_otp_send_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import sms_otp
+
+        phone = str(body.get("phone") or "").strip()
+        try:
+            res = await asyncio.to_thread(sms_otp.send_otp, phone, client_id=_client_id(req))
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        code = 200 if res.get("ok") else (429 if res.get("status") == "cooldown" else 503)
+        return JSONResponse(res, status_code=code)
+
+    @router.post("/api/companion/otp/verify")
+    async def companion_otp_verify_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import sms_otp
+
+        phone = str(body.get("phone") or "").strip()
+        otp_code = str(body.get("code") or "").strip()
+        try:
+            res = sms_otp.verify_otp(phone, otp_code, client_id=_client_id(req))
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "verified": False, "error": str(exc)}, status_code=400)
+        code = 200 if res.get("ok") else (400 if res.get("status") == "invalid_format" else 401)
+        return JSONResponse(res, status_code=code)
+
     @router.post("/api/companion/access-request")
     async def companion_access_request_ep(req: Request):
         if not _phone_auth(req):
