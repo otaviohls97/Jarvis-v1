@@ -1,7 +1,7 @@
 {
-  "name": "JARVIS Mobile",
-  "short_name": "JARVIS",
-  "description": "Remote mobile companion for JARVIS Mark-LVIII connected privately to your PC.",
+  "name": "Jarvis z",
+  "short_name": "Jarvis z",
+  "description": "Aplicativo móvel do Jarvis z conectado de forma privada ao seu PC.",
   "start_url": "/phone",
   "scope": "/",
   "display": "standalone",

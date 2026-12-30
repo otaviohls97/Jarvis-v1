@@ -657,6 +657,8 @@ class HudCanvas(QWidget):
                 name = str(self._assistant_name or "").strip().upper()[:18]
                 if name and name.replace(".", "") not in ("JARVIS", "MARK"):
                     arc_text(c, " ".join(name), rr, -90.0, fs, with_alpha(C.WHITE, 0.85))
+                elif not name or name.replace(".", "") == "JARVIS":
+                    arc_text(c, "JARVIS  Z", rr, -90.0, fs, with_alpha(C.WHITE, 0.85))
             if net and r > 120 and b >= 1.0:
                 p.setFont(px_font(9, mono=True))
                 p.setPen(QPen(with_alpha(main, 0.65)))
