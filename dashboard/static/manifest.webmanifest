@@ -1,7 +1,7 @@
 {
-  "name": "Jarvis z",
-  "short_name": "Jarvis z",
-  "description": "Aplicativo móvel do Jarvis z conectado de forma privada ao seu PC.",
+  "name": "Jarvis",
+  "short_name": "Jarvis",
+  "description": "Aplicativo móvel do Jarvis conectado de forma privada ao seu PC.",
   "start_url": "/phone",
   "scope": "/",
   "display": "standalone",

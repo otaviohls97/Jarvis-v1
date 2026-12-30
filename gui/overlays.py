@@ -75,7 +75,7 @@ class SetupOverlay(QWidget):
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
 
-        layout.addWidget(_lbl("◈  JARVIS Z", 16, True, color=C.WHITE))
+        layout.addWidget(_lbl("◈  JARVIS", 16, True, color=C.WHITE))
         layout.addWidget(_lbl("Insira sua chave da API do Gemini Live para entrar.", 9, color=C.TEXT_MED))
         layout.addSpacing(6)
 
@@ -124,7 +124,7 @@ class SetupOverlay(QWidget):
         self._sel(detected)
         layout.addSpacing(12)
 
-        init_btn = QPushButton("▸  ENTRAR NO JARVIS Z")
+        init_btn = QPushButton("▸  ENTRAR NO JARVIS")
         init_btn.setFont(hud_font(10, QFont.Weight.Bold))
         init_btn.setFixedHeight(38)
         init_btn.setCursor(Qt.CursorShape.PointingHandCursor)

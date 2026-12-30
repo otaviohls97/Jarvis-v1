@@ -1293,7 +1293,7 @@ class MainWindow(QMainWindow):
     def _display_name(raw: str) -> str:
         clean = (raw or "").strip()
         if not clean or clean.replace(".", "").upper() in ("JARVIS", "MARK"):
-            return "Jarvis z"
+            return "Jarvis"
         return clean
 
     @staticmethod
