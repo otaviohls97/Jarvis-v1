@@ -59,6 +59,19 @@
     <input id="key" type="password" placeholder="Cole a chave exibida em Conexão Remota" autocomplete="off">
 
     <button id="go">CONECTAR AO JARVIS</button>
+    <button id="offline-btn" style="background:rgba(99,102,241,0.18);color:#e2e8f0;border:1px solid rgba(99,102,241,0.45);">USAR GEMMA OFFLINE</button>
+
+    <div id="gemma-box" style="display:none;flex-direction:column;gap:8px;margin-top:4px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.18);">
+      <label for="gemma-url">Endpoint Gemma local (Ollama / OpenAI)</label>
+      <input id="gemma-url" type="url" value="http://127.0.0.1:11434" autocomplete="off">
+      <label for="gemma-model">Modelo Gemma</label>
+      <input id="gemma-model" type="text" value="gemma3:4b" autocomplete="off">
+      <div id="gemma-log" style="max-height:140px;overflow-y:auto;font-size:12px;line-height:1.45;color:#cbd5e1;background:rgba(0,0,0,0.3);border-radius:10px;padding:8px;white-space:pre-wrap;">Modo offline pronto. Configure o endereço do Gemma local e envie uma tarefa.</div>
+      <div style="display:flex;gap:6px;">
+        <input id="gemma-prompt" type="text" placeholder="Pergunte ou peça uma tarefa offline…" style="flex:1;">
+        <button id="gemma-send" style="width:auto;padding:0 14px;">Enviar</button>
+      </div>
+    </div>
 
     <div class="hint">
       No PC, rode:<br>
@@ -70,9 +83,68 @@
   <script>
     const urlInput = document.getElementById('url');
     const keyInput = document.getElementById('key');
+    const gemmaUrl = document.getElementById('gemma-url');
+    const gemmaModel = document.getElementById('gemma-model');
+    const gemmaBox = document.getElementById('gemma-box');
+    const gemmaLog = document.getElementById('gemma-log');
+    const gemmaPrompt = document.getElementById('gemma-prompt');
+
     if (window.JarvisAndroid && window.JarvisAndroid.getSavedUrl) {
       urlInput.value = window.JarvisAndroid.getSavedUrl() || '';
     }
+    try {
+      const savedG = JSON.parse(localStorage.getItem('jarvis_launcher_gemma') || 'null');
+      if (savedG) {
+        if (savedG.url) gemmaUrl.value = savedG.url;
+        if (savedG.model) gemmaModel.value = savedG.model;
+      }
+    } catch (_) {}
+
+    function saveGemmaCfg() {
+      try {
+        localStorage.setItem('jarvis_launcher_gemma', JSON.stringify({
+          url: gemmaUrl.value.trim(),
+          model: gemmaModel.value.trim() || 'gemma3:4b',
+        }));
+      } catch (_) {}
+    }
+
+    function appendLog(prefix, text) {
+      gemmaLog.textContent += (gemmaLog.textContent ? '\n\n' : '') + prefix + text;
+      gemmaLog.scrollTop = gemmaLog.scrollHeight;
+    }
+
+    async function askGemmaOffline(prompt) {
+      const base = gemmaUrl.value.trim().replace(/\/+$/, '');
+      const model = gemmaModel.value.trim() || 'gemma3:4b';
+      saveGemmaCfg();
+      // Try Ollama /api/generate first
+      try {
+        const r = await fetch(base + '/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, prompt, stream: false }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.response) return String(d.response).trim();
+        }
+      } catch (_) {}
+      // Fallback to OpenAI-compatible /v1/chat/completions
+      const r2 = await fetch(base + '/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+        }),
+      });
+      if (!r2.ok) throw new Error('HTTP ' + r2.status);
+      const d2 = await r2.json();
+      return String(d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content || '').trim();
+    }
+
     document.getElementById('go').onclick = () => {
       const u = urlInput.value.trim();
       const k = keyInput.value.trim();
@@ -84,6 +156,27 @@
         window.location.href = clean;
       }
     };
+
+    document.getElementById('offline-btn').onclick = () => {
+      gemmaBox.style.display = gemmaBox.style.display === 'none' ? 'flex' : 'none';
+    };
+
+    document.getElementById('gemma-send').onclick = async () => {
+      const q = gemmaPrompt.value.trim();
+      if (!q) return;
+      gemmaPrompt.value = '';
+      appendLog('Você: ', q);
+      try {
+        const ans = await askGemmaOffline(q);
+        appendLog('Gemma: ', ans || '(sem resposta)');
+      } catch (err) {
+        appendLog('Erro: ', 'Gemma local inacessível (' + err.message + '). Verifique o endpoint.');
+      }
+    };
+
+    gemmaPrompt.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('gemma-send').click();
+    });
   </script>
 </body>
 </html>

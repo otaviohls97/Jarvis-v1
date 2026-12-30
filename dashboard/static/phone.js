@@ -262,21 +262,58 @@
     recognition.start();
   }
 
+  let pcOnline = false;
+  let reconnectTimer = null;
+
+  async function _sendRawToPC(cmd) {
+    await api('/api/phone/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: cmd }),
+    });
+  }
+
+  async function onPCReconnected() {
+    const agent = window.JarvisMobileAgent;
+    connectWS();
+    await loadLanguages();
+    await runSync(false);
+    if (agent && typeof agent.flushPendingQueue === 'function') {
+      const sent = await agent.flushPendingQueue(_sendRawToPC);
+      if (sent > 0) {
+        addMsg('sys', `Reconectado ao Jarvis no PC! ${sent} comando(s) da fila offline enviado(s).`);
+      }
+    }
+    renderSyncSnapshot();
+  }
+
   // ── Actions backed by Jarvis PC ──
   async function checkStatus() {
-    if (!phoneKey) return false;
+    if (!phoneKey) {
+      pcOnline = false;
+      return false;
+    }
+    const wasOnline = pcOnline;
     try {
       const data = await api('/api/phone/status');
+      pcOnline = true;
       const mode = (data.transport || 'lan').toUpperCase();
       setStatus('online', mode === 'LAN' ? 'ONLINE' : mode);
       $('conn-meta').textContent =
         `Origem: ${window.location.origin} | Transporte: ${mode} | Memória: PC` +
         (data.public_url ? ` | Túnel: ${data.public_url}` : '');
+      if (!wasOnline) {
+        onPCReconnected().catch(() => {});
+      }
       return true;
     } catch (err) {
+      pcOnline = false;
       if (err.message !== 'Unauthorized') {
-        setStatus('error', 'OFFLINE');
-        $('conn-meta').textContent = 'PC inacessível (' + err.message + ').';
+        const gemmaOn = window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().gemmaEnabled;
+        setStatus('error', gemmaOn ? 'GEMMA OFFLINE' : 'OFFLINE');
+        $('conn-meta').textContent = gemmaOn
+          ? 'PC inacessível. Modo offline ativo com Gemma local (reconexão automática em segundo plano).'
+          : 'PC inacessível (' + err.message + ').';
       }
       return false;
     }
@@ -304,24 +341,22 @@
     if (!clean) return;
     addMsg('u', clean);
     const agent = window.JarvisMobileAgent;
-    const delegatePC = async (cmd) => {
-      await api('/api/phone/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: cmd }),
-      });
-    };
+    const delegatePC = phoneKey ? async (cmd) => {
+      await _sendRawToPC(cmd);
+    } : null;
     if (agent) {
       try {
-        const res = await agent.handleCommand(clean, phoneKey ? delegatePC : null);
+        const res = await agent.handleCommand(clean, delegatePC, { pcOnline });
         if (res.reply) {
           const tag = res.handledBy === 'gemma-mobile' ? '[Móvel · Gemma] ' :
-                      res.handledBy === 'local-mobile' ? '[Móvel · Local] ' : '';
+                      res.handledBy === 'local-mobile' ? '[Móvel · Local] ' :
+                      res.handledBy === 'offline-queued' ? '[Fila Offline] ' : '';
           addMsg('j', tag + res.reply);
           speakText(res.reply);
         } else if (res.handledBy === 'pc-jarvis') {
           addMsg('sys', 'Delegado ao Jarvis no PC…');
         }
+        renderSyncSnapshot();
         return;
       } catch (err) {
         addMsg('sys', 'Erro ao processar comando: ' + err.message);
@@ -329,7 +364,7 @@
       }
     }
     try {
-      await delegatePC(clean);
+      await _sendRawToPC(clean);
     } catch (err) {
       addMsg('sys', 'Erro ao enviar ao PC: ' + err.message);
     }
@@ -576,6 +611,7 @@
     $('pair-view').classList.add('hidden');
     $('app-view').classList.remove('hidden');
     applyAppearance();
+    renderSyncSnapshot();
     const ok = await checkStatus();
     if (ok) {
       await loadLanguages();
@@ -584,14 +620,34 @@
       await loadVoiceIdStatus();
       await loadRbacSession();
       connectWS();
-      if (syncTimer) clearInterval(syncTimer);
-      syncTimer = setInterval(() => {
-        if (phoneKey && window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().autoSync) {
-          runSync(false);
-        }
-      }, 60000);
+    } else {
+      addMsg('sys', 'Sem conexão com o servidor do Jarvis. Usando agente móvel Gemma offline — reconectará automaticamente quando disponível.');
     }
+    if (syncTimer) clearInterval(syncTimer);
+    syncTimer = setInterval(() => {
+      if (phoneKey && pcOnline && window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().autoSync) {
+        runSync(false);
+      }
+    }, 60000);
+    if (reconnectTimer) clearInterval(reconnectTimer);
+    reconnectTimer = setInterval(() => {
+      if (phoneKey && !pcOnline) {
+        checkStatus();
+      }
+    }, 15000);
   }
+
+  window.addEventListener('online', () => {
+    if (phoneKey) checkStatus();
+  });
+  window.addEventListener('offline', () => {
+    pcOnline = false;
+    const gemmaOn = window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().gemmaEnabled;
+    setStatus('error', gemmaOn ? 'GEMMA OFFLINE' : 'OFFLINE');
+    if ($('conn-meta')) {
+      $('conn-meta').textContent = 'Sem internet/rede. Executando tarefas offline via Gemma local.';
+    }
+  });
 
   // ── Event wiring ──
   $('pair-save-btn').onclick = async () => {
@@ -779,6 +835,18 @@
           gemmaModel: $('pref-gemma-model').value.trim() || 'gemma3:4b',
         });
         $('gemma-cfg-status').textContent = 'Configurações do agente móvel salvas.';
+      };
+    }
+    if ($('pref-gemma-test')) {
+      $('pref-gemma-test').onclick = async () => {
+        const el = $('gemma-cfg-status');
+        if (el) el.textContent = 'Testando endpoint Gemma local…';
+        const res = await window.JarvisMobileAgent.probeGemma();
+        if (el) {
+          el.textContent = res.online
+            ? `Gemma online (${res.apiType}) em ${res.url} · modelo: ${res.model}`
+            : `Gemma offline (${res.reason}) em ${res.url || 'não configurado'}`;
+        }
       };
     }
   }

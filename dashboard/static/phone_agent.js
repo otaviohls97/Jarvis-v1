@@ -48,6 +48,7 @@
       memories: [],       // [{category, key, value, updated, synced}]
       events: [],         // [{id, text, source, timestamp, synced}]
       mobile_tasks: [],   // [{id, title, status, agent, updated, synced}]
+      pending_pc_queue: [], // [{id, text, created_at}] — sent automatically when PC reconnects
       pc_snapshot: {
         pc_memories: [],
         agenda: [],
@@ -166,28 +167,119 @@
   async function callLocalGemma(prompt) {
     if (!cfg.gemmaEnabled || !cfg.gemmaUrl) return null;
     const base = cfg.gemmaUrl.replace(/\/+$/, '');
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const model = cfg.gemmaModel || 'gemma3:4b';
+    const ctx = buildLocalContext();
+
+    // 1. Ollama /api/generate
+    const ctrl1 = new AbortController();
+    const timer1 = setTimeout(() => ctrl1.abort(), 8000);
     try {
       const resp = await fetch(`${base}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: cfg.gemmaModel || 'gemma3:4b',
-          prompt: `${buildLocalContext()}\n\nUsuário: ${prompt}\nAssistente:`,
+          model,
+          prompt: `${ctx}\n\nUsuário: ${prompt}\nAssistente:`,
           stream: false,
         }),
-        signal: ctrl.signal,
+        signal: ctrl1.signal,
       });
-      if (!resp.ok) return null;
-      const data = await resp.json();
-      const answer = String(data.response || '').trim();
-      return answer || null;
+      if (resp.ok) {
+        const data = await resp.json();
+        const answer = String(data.response || '').trim();
+        if (answer) return answer;
+      }
+    } catch (_) {
+      // Fallback to OpenAI-compatible endpoint below
+    } finally {
+      clearTimeout(timer1);
+    }
+
+    // 2. OpenAI-compatible /v1/chat/completions (LM Studio, llama.cpp, vLLM, Gemma server)
+    const ctrl2 = new AbortController();
+    const timer2 = setTimeout(() => ctrl2.abort(), 8000);
+    try {
+      const resp = await fetch(`${base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: ctx },
+            { role: 'user', content: prompt },
+          ],
+          temperature: 0.4,
+        }),
+        signal: ctrl2.signal,
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const msg = data.choices && data.choices[0] && data.choices[0].message;
+        const answer = String((msg && msg.content) || '').trim();
+        if (answer) return answer;
+      }
     } catch (_) {
       return null;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer2);
     }
+    return null;
+  }
+
+  async function probeGemma() {
+    if (!cfg.gemmaEnabled || !cfg.gemmaUrl) {
+      return { online: false, reason: 'disabled', url: cfg.gemmaUrl || '' };
+    }
+    const base = cfg.gemmaUrl.replace(/\/+$/, '');
+    for (const [apiType, path] of [['ollama', '/api/tags'], ['openai', '/v1/models']]) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      try {
+        const resp = await fetch(`${base}${path}`, { signal: ctrl.signal });
+        if (resp.ok) {
+          return { online: true, apiType, url: base, model: cfg.gemmaModel || 'gemma3:4b' };
+        }
+      } catch (_) {
+        // try next endpoint
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { online: false, reason: 'unreachable', url: base, model: cfg.gemmaModel || 'gemma3:4b' };
+  }
+
+  function enqueuePCCommand(text) {
+    const clean = String(text || '').trim();
+    if (!clean || hasSecret(clean)) return null;
+    if (!Array.isArray(mem.pending_pc_queue)) mem.pending_pc_queue = [];
+    const item = { id: uid('pq'), text: clean.slice(0, 1000), created_at: nowIso() };
+    mem.pending_pc_queue.push(item);
+    mem.pending_pc_queue = mem.pending_pc_queue.slice(-50);
+    recordEvent(`Enfileirado para o PC (offline): ${clean}`, 'offline-queue');
+    persistMem();
+    return item;
+  }
+
+  async function flushPendingQueue(delegateToPC) {
+    if (!delegateToPC || !Array.isArray(mem.pending_pc_queue) || !mem.pending_pc_queue.length) {
+      return 0;
+    }
+    let sent = 0;
+    const remaining = [];
+    for (const item of mem.pending_pc_queue) {
+      try {
+        await delegateToPC(item.text);
+        sent += 1;
+      } catch (_) {
+        remaining.push(item);
+      }
+    }
+    mem.pending_pc_queue = remaining;
+    if (sent > 0) {
+      recordEvent(`Enviados ${sent} comando(s) da fila offline ao Jarvis no PC`, 'pc-sync');
+    }
+    persistMem();
+    return sent;
   }
 
   function tryInstantLocal(text) {
@@ -245,9 +337,11 @@
     return null;
   }
 
-  async function handleCommand(text, delegateToPC) {
+  async function handleCommand(text, delegateToPC, opts) {
     const clean = String(text || '').trim();
     if (!clean) return { handledBy: 'none', reply: '' };
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const pcOnline = options.pcOnline !== false && Boolean(delegateToPC);
 
     // 1. Instant local mobile command (zero latency, works offline)
     const instant = tryInstantLocal(clean);
@@ -256,25 +350,42 @@
       return { handledBy: 'local-mobile', reply: instant };
     }
 
-    // 2. Smart routing: run via local Gemma whenever possible
-    if (!needsPC(clean)) {
+    // 2. Smart routing: run via local Gemma whenever offline OR when task does not require PC
+    if (!pcOnline || !needsPC(clean)) {
       const gemmaReply = await callLocalGemma(clean);
       if (gemmaReply) {
         addMobileTask(clean, 'completed', `gemma:${cfg.gemmaModel}`);
-        recordEvent(`Gemma executou: ${clean}`, 'gemma-mobile');
+        recordEvent(`Gemma executou (${pcOnline ? 'local' : 'offline'}): ${clean}`, 'gemma-mobile');
         return { handledBy: 'gemma-mobile', reply: gemmaReply };
       }
     }
 
-    // 3. Delegate to Jarvis on PC for heavier power / desktop control / fallback
-    recordEvent(`Delegado ao PC: ${clean}`, 'pc-delegate');
-    if (delegateToPC) {
-      await delegateToPC(clean);
-      return { handledBy: 'pc-jarvis', reply: '' };
+    // 3. Connected to Jarvis PC: delegate heavy/desktop tasks or Gemma fallback
+    if (pcOnline) {
+      recordEvent(`Delegado ao PC: ${clean}`, 'pc-delegate');
+      try {
+        await delegateToPC(clean);
+        return { handledBy: 'pc-jarvis', reply: '' };
+      } catch (_) {
+        // Network dropped mid-request: queue for auto-sync and try Gemma offline
+        const gemmaFallback = await callLocalGemma(clean);
+        if (gemmaFallback) {
+          addMobileTask(clean, 'completed', `gemma:${cfg.gemmaModel}`);
+          return { handledBy: 'gemma-mobile', reply: gemmaFallback };
+        }
+        enqueuePCCommand(clean);
+        return {
+          handledBy: 'offline-queued',
+          reply: 'Sem conexão com o servidor do Jarvis agora. Salvei seu pedido na fila e enviarei assim que reconectar.',
+        };
+      }
     }
+
+    // 4. Completely offline and Gemma unreachable: queue so nothing is lost
+    enqueuePCCommand(clean);
     return {
-      handledBy: 'offline',
-      reply: 'Gemma local indisponível e PC desconectado. Configure o Gemma em Ajustes ou reconecte ao PC.',
+      handledBy: 'offline-queued',
+      reply: 'Modo offline: Gemma local não respondeu agora. Salvei o comando na fila e enviarei automaticamente quando conectar ao servidor do Jarvis.',
     };
   }
 
@@ -384,6 +495,9 @@
     recordEvent,
     addMobileTask,
     needsPC,
+    probeGemma,
+    enqueuePCCommand,
+    flushPendingQueue,
     handleCommand,
     syncWithPC,
     recordWav,
@@ -391,7 +505,8 @@
       return (
         mem.memories.filter((m) => !m.synced).length +
         mem.events.filter((e) => !e.synced).length +
-        mem.mobile_tasks.filter((t) => !t.synced).length
+        mem.mobile_tasks.filter((t) => !t.synced).length +
+        (Array.isArray(mem.pending_pc_queue) ? mem.pending_pc_queue.length : 0)
       );
     },
   };
