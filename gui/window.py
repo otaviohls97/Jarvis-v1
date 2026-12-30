@@ -1681,7 +1681,7 @@ class MainWindow(QMainWindow):
             lay.addWidget(b)
             return b
 
-        _btn("◉  REMOTE CONTROL", self._open_remote, self._BTN_PRI)
+        _btn("◉  CONEXÃO REMOTA", self._open_remote, self._BTN_PRI)
         _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
         self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
@@ -2548,18 +2548,33 @@ class MainWindow(QMainWindow):
             self._remote_overlay.mark_connected()
 
     def _open_remote(self):
-        if not self.on_remote_clicked:
+        try:
+            from core import phone_link
+            pairing_key = phone_link.pair()
+            link_info = phone_link.status()
+            public_url = link_info.get("public_url") or ""
+        except Exception:
+            pairing_key = ""
+            public_url = ""
+
+        url, key, auto, manual, berr = public_url, "—", "", public_url, ""
+        if self.on_remote_clicked:
+            result = self.on_remote_clicked()
+            if result:
+                url    = result[0]
+                key    = result[1]
+                auto   = result[2] if len(result) >= 3 else ""
+                manual = result[3] if len(result) >= 4 else url
+                berr   = result[4] if len(result) >= 5 else ""
+            else:
+                self._log.append_log("SYS: Não foi possível gerar código temporário — exibindo chave de pareamento.")
+        elif not pairing_key:
             self._log.append_log("SYS: Dashboard not running — remote unavailable.")
             return
-        result = self.on_remote_clicked()
-        if not result:
-            self._log.append_log("SYS: Could not generate remote key.")
-            return
-        url    = result[0]
-        key    = result[1]
-        auto   = result[2] if len(result) >= 3 else ""
-        manual = result[3] if len(result) >= 4 else url
-        berr   = result[4] if len(result) >= 5 else ""
+
+        if public_url:
+            url = public_url
+            manual = public_url
         if self._remote_overlay:
             try:
                 self._remote_overlay._do_close()
@@ -2569,12 +2584,13 @@ class MainWindow(QMainWindow):
         ow, oh = RemoteKeyOverlay._OW, RemoteKeyOverlay._OH
         ov  = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual,
                                expiry_secs=600, parent=cw,
-                               bind_error=berr)
-        ov.set_new_key_callback(self.on_remote_clicked)
+                               bind_error=berr, pairing_key=pairing_key)
+        if self.on_remote_clicked:
+            ov.set_new_key_callback(self.on_remote_clicked)
         ov.closed.connect(lambda: setattr(self, '_remote_overlay', None))
         self._show_popup(ov, ow, oh)
         self._remote_overlay = ov
-        self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
+        self._log.append_log(f"SYS: CONEXÃO REMOTA aberta — chave de pareamento pronta ({manual or url})")
 
     # ── Auto-start ──────────────────────────────────────────────────────────────
 

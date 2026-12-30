@@ -1837,11 +1837,11 @@ class RemoteKeyOverlay(QWidget):
 
     closed = pyqtSignal()
 
-    _OW, _OH = 400, 465
+    _OW, _OH = 420, 565
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None,
-                 bind_error: str = ""):
+                 bind_error: str = "", pairing_key: str = ""):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -1855,6 +1855,7 @@ class RemoteKeyOverlay(QWidget):
         self._on_new_key      = None
         self._auto_login_url  = auto_login_url
         self._manual_url      = manual_url or url
+        self._pairing_key     = pairing_key or ""
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 16, 24, 16)
@@ -1870,7 +1871,7 @@ class RemoteKeyOverlay(QWidget):
             w.setWordWrap(True)
             return w
 
-        lay.addWidget(_lbl("◈  REMOTE ACCESS", 12, True))
+        lay.addWidget(_lbl("◈  CONEXÃO REMOTA", 12, True))
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
         lay.addWidget(sep)
@@ -1878,7 +1879,7 @@ class RemoteKeyOverlay(QWidget):
         # ── QR code ───────────────────────────────────────────────────────────
         self._qr_label = QLabel()
         self._qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._qr_label.setFixedSize(176, 176)
+        self._qr_label.setFixedSize(168, 168)
         self._qr_label.setStyleSheet(
             "background: white; border-radius: 10px; padding: 4px;"
         )
@@ -1888,26 +1889,13 @@ class RemoteKeyOverlay(QWidget):
         qr_row.addStretch()
         lay.addLayout(qr_row)
 
-        self._update_qr(auto_login_url)
+        qr_target = auto_login_url
+        if self._pairing_key and url:
+            qr_target = f"{url.rstrip('/')}/phone#key={self._pairing_key}"
+        self._update_qr(qr_target)
 
-        lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl("Escaneie com o celular para abrir e conectar", 8, color=C.TEXT_DIM))
 
-        # THE ONE FAILURE THAT LOOKS LIKE THE SERVER BEING OFF.
-        #
-        # Windows writes a BLOCK rule for an executable when its "Allow access?"
-        # prompt is dismissed, and a block overrides every allow rule there is —
-        # including the port rule this app carefully creates. The phone then
-        # reports "refused to connect" while the server is running perfectly.
-        #
-        # It is invisible from the HUD, which is where the person scanning the
-        # QR code is looking, and it is per-EXECUTABLE: the shortcut runs
-        # pythonw.exe while an editor runs python.exe, so it can block one launch
-        # method and not the other on the same machine. That difference is
-        # unguessable without being told, so it is said here.
-        # Whatever is stopping this from working, say it HERE — beside the QR
-        # code, where the person about to scan it is looking. A dashboard that
-        # cannot be reached and does not explain why is the single most
-        # frustrating failure this app has.
         if bind_error:
             lay.addWidget(_lbl("⚠  " + bind_error, 8, color="#f4b942"))
 
@@ -1930,9 +1918,6 @@ class RemoteKeyOverlay(QWidget):
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
         lay.addWidget(sep2)
 
-        lay.addWidget(_lbl("Or enter manually:", 7, color=C.TEXT_DIM,
-                           align=Qt.AlignmentFlag.AlignLeft))
-
         self._url_lbl = QLabel(self._manual_url)
         self._url_lbl.setFont(hud_font(8))
         self._url_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
@@ -1941,15 +1926,36 @@ class RemoteKeyOverlay(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self._url_lbl)
 
+        # ── Chave de pareamento persistente (JARVIS Companion App / APK) ──────
+        lay.addWidget(_lbl("CHAVE DE PAREAMENTO (CONEXÃO REMOTA)", 7, True, color=C.TEXT_MED,
+                           align=Qt.AlignmentFlag.AlignCenter))
+        self._pair_key_lbl = QLabel(self._pairing_key or "—")
+        self._pair_key_lbl.setFont(hud_font(10, QFont.Weight.Bold))
+        self._pair_key_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._pair_key_lbl.setWordWrap(True)
+        self._pair_key_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._pair_key_lbl.setStyleSheet(f"""
+            color: {C.PRI};
+            background: {C.PANEL2};
+            border: 1px solid {C.BORDER_B};
+            border-radius: 8px;
+            padding: 6px 8px;
+        """)
+        lay.addWidget(self._pair_key_lbl)
+
+        lay.addWidget(_lbl("Código temporário (navegador):", 7, color=C.TEXT_DIM,
+                           align=Qt.AlignmentFlag.AlignCenter))
+
         self._key_lbl = QLabel(key)
-        self._key_lbl.setFont(hud_font(28, QFont.Weight.Bold))
+        self._key_lbl.setFont(hud_font(24, QFont.Weight.Bold))
         self._key_lbl.setStyleSheet(f"""
             color: {C.ACC};
             background: {C.PANEL2};
             border: 1px solid {C.BORDER_B};
             border-radius: 8px;
-            padding: 6px 4px;
-            letter-spacing: 10px;
+            padding: 5px 4px;
+            letter-spacing: 8px;
         """)
         self._key_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._key_lbl)
@@ -1961,7 +1967,21 @@ class RemoteKeyOverlay(QWidget):
         lay.addWidget(self._timer_lbl)
 
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
-        new_btn = QPushButton("NEW KEY")
+        self._copy_btn = QPushButton("COPIAR CHAVE")
+        self._copy_btn.setFixedHeight(32)
+        self._copy_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        self._copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._copy_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: {C.PANEL}; color: {C.ACC};
+                border: 1px solid {C.BORDER_B}; border-radius: 5px;
+            }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI}; }}
+        """)
+        self._copy_btn.clicked.connect(self._copy_pairing_key)
+        btn_row.addWidget(self._copy_btn)
+
+        new_btn = QPushButton("NOVA CHAVE")
         new_btn.setFixedHeight(32)
         new_btn.setFont(hud_font(8, QFont.Weight.Bold))
         new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1975,7 +1995,7 @@ class RemoteKeyOverlay(QWidget):
         new_btn.clicked.connect(self._refresh_key)
         btn_row.addWidget(new_btn)
 
-        close_btn = QPushButton("DISMISS")
+        close_btn = QPushButton("FECHAR")
         close_btn.setFixedHeight(32)
         close_btn.setFont(hud_font(8, QFont.Weight.Bold))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1994,6 +2014,20 @@ class RemoteKeyOverlay(QWidget):
         self._ctimer.timeout.connect(self._tick)
         self._ctimer.start(1000)
         self._tick()
+
+    def _copy_pairing_key(self) -> None:
+        val = self._pairing_key or self._key_lbl.text().strip()
+        if not val or val == "—":
+            return
+        try:
+            from PyQt6.QtWidgets import QApplication
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(val)
+            self._copy_btn.setText("COPIADA ✓")
+            QTimer.singleShot(1800, lambda: self._copy_btn.setText("COPIAR CHAVE"))
+        except Exception:
+            pass
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
@@ -2037,20 +2071,20 @@ class RemoteKeyOverlay(QWidget):
     def _tick(self):
         remaining = max(0, int(self._expiry - time.time()))
         m, s = divmod(remaining, 60)
-        self._timer_lbl.setText(f"Key expires in  {m:02d}:{s:02d}")
+        self._timer_lbl.setText(f"Código temporário expira em  {m:02d}:{s:02d}")
         if remaining == 0:
             self._do_close()
 
     def mark_connected(self) -> None:
         """Call from any thread when a phone successfully connects."""
         self._ctimer.stop()
-        self._key_lbl.setText("CONNECTED")
+        self._key_lbl.setText("CONECTADO")
         self._key_lbl.setStyleSheet(f"""
             color: {C.GREEN};
             background: rgba(34,197,94,0.08);
             border: 2px solid rgba(34,197,94,0.4);
             border-radius: 8px;
-            padding: 6px 4px;
+            padding: 5px 4px;
             letter-spacing: 4px;
         """)
         self._qr_label.setText("✓")
@@ -2058,7 +2092,7 @@ class RemoteKeyOverlay(QWidget):
         self._qr_label.setStyleSheet(
             "color: #00ff88; background: #001a0d; border-radius: 10px;"
         )
-        self._timer_lbl.setText("Phone connected — JARVIS ready")
+        self._timer_lbl.setText("Celular conectado — JARVIS pronto")
         self._timer_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
 
     def _refresh_key(self):
