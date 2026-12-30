@@ -1663,69 +1663,75 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_quick_drawer(self) -> QWidget:
-        """Floating panel under the gear: the things you set once."""
+        """Floating panel under the gear: grouped intuitively like the mobile app."""
         self._BTN_PRI, self._BTN_DIM = btn_css("primary"), btn_css("dim")
-        w = HoloPanel("SETUP", "", parent=self.centralWidget())
+        w = HoloPanel("CONFIGURAÇÕES", "", parent=self.centralWidget())
         w.setObjectName("QuickDrawer")
         w.hide()
         lay = w.body
-        lay.setSpacing(5)
+        lay.setSpacing(4)
+
+        def _section(title: str):
+            lbl = QLabel(title)
+            lbl.setFont(px_font(9, QFont.Weight.Bold, spacing=1.8))
+            lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 6px;")
+            lay.addWidget(lbl)
 
         def _btn(text, slot, style=None):
             b = QPushButton(text)
             b.setFixedHeight(30)
-            b.setFont(px_font(11, QFont.Weight.DemiBold, spacing=1.2))
+            b.setFont(px_font(11, QFont.Weight.DemiBold, spacing=1.0))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet(style or self._BTN_DIM)
             b.clicked.connect(slot)
             lay.addWidget(b)
             return b
 
+        _section("CONEXÃO")
         _btn("◉  CONEXÃO REMOTA", self._open_remote, self._BTN_PRI)
-        _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
-        self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
-        _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
-        _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
-        _btn("🧠  MEMORY", self._open_memory_panel)
-        _btn("◈  AGENTS && INTEGRATIONS", self._open_integrations)
+        _btn("◈  AGENTES && INTEGRAÇÕES", self._open_integrations)
+
+        _section("ASSISTENTE && MEMÓRIA")
+        _btn("🧠  MEMÓRIA", self._open_memory_panel)
+        _btn("⚙  PERSONALIZAR", self._open_customize)
+        _btn("🎧  DISPOSITIVOS DE ÁUDIO", self._open_audio_devices)
+        # Imported lazily on click to avoid startup/drawer stutter.
+        _btn("🔌  MOTOR && PROVEDORES", self._open_providers)
+
+        _section("SISTEMA && SEGURANÇA")
         _btn("🧩  PLUGINS", self._open_plugin_manager)
-        _btn("⚙  PLUGIN SETTINGS", self._open_plugin_settings)
-        _btn("🔒  UNLOCK PIN", self._set_unlock_pin)
-        # The button is built here with the rest of the drawer; the panel behind
-        # it — and the whole providers package — is imported on the click. The
-        # drawer used to stutter for a measured 2.104 seconds because a state
-        # check imported openwakeword while it was being built, and adding a
-        # second thing that does that would undo the fix rather than repeat it.
-        # "&&": a single & in a button label is Qt's shortcut marker, and it
-        # was being drawn as an underscore — "ENGINE _PROVIDERS".
-        _btn("🔌  ENGINE && PROVIDERS", self._open_providers)
+        _btn("⚙  AJUSTES DE PLUGINS", self._open_plugin_settings)
+        _btn("🔒  PIN DE DESBLOQUEIO", self._set_unlock_pin)
+        self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
+        _btn("⊞  ATALHO NA ÁREA DE TRABALHO", self._create_desktop_shortcut)
 
         w.adjustSize()
         return w
 
     def _build_controls_drawer(self) -> QWidget:
-        """The switches that get flicked every day, in their own panel."""
-        w = HoloPanel("CONTROLS", "", parent=self.centralWidget())
+        """Daily switches grouped clearly by Voice, Display, and Briefing."""
+        w = HoloPanel("CONTROLES", "", parent=self.centralWidget())
         w.setObjectName("QuickDrawer")
         w.hide()
         lay = w.body
-        lay.setSpacing(5)
+        lay.setSpacing(4)
+
+        def _section(title: str):
+            lbl = QLabel(title)
+            lbl.setFont(px_font(9, QFont.Weight.Bold, spacing=1.8))
+            lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; padding-top: 6px;")
+            lay.addWidget(lbl)
 
         def _row(button, style=None):
             button.setFixedHeight(30)
-            button.setFont(px_font(11, QFont.Weight.DemiBold, spacing=1.2))
+            button.setFont(px_font(11, QFont.Weight.DemiBold, spacing=1.0))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             if style:
                 button.setStyleSheet(style)
             lay.addWidget(button)
             return button
 
-        fs_btn = _row(QPushButton("⛶  FULLSCREEN  [F11]"), self._BTN_DIM)
-        fs_btn.clicked.connect(self._toggle_fullscreen)
-
-        self._brief_btn = _row(QPushButton())
-        self._brief_btn.clicked.connect(self._toggle_brief)
-
+        _section("VOZ && CONVERSA")
         self._wake_btn = _row(QPushButton())
         self._wake_btn.clicked.connect(self._toggle_wake_word)
         self._wake_sleep_btn = _row(QPushButton())
@@ -1739,9 +1745,17 @@ class MainWindow(QMainWindow):
         self._ptt_btn.clicked.connect(self._toggle_ptt)
         self._refresh_talk_btns()
 
+        _section("EXIBIÇÃO")
         self._hud_btn = _row(QPushButton())
         self._hud_btn.clicked.connect(self._toggle_hud_style)
         self._refresh_hud_btn()
+
+        fs_btn = _row(QPushButton("⛶  TELA CHEIA  [F11]"), self._BTN_DIM)
+        fs_btn.clicked.connect(self._toggle_fullscreen)
+
+        _section("DIÁRIO")
+        self._brief_btn = _row(QPushButton())
+        self._brief_btn.clicked.connect(self._toggle_brief)
 
         w.adjustSize()
         return w

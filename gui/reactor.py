@@ -207,13 +207,24 @@ class Reactor3D:
 
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # atmospheric outer bloom behind the core matching the mobile orb
+        bloom_r = r * (1.55 + 0.16 * amp)
+        bloom = QRadialGradient(cx, cy, bloom_r)
+        bloom.setColorAt(0.0, _with_alpha(acc if live else main, 0.20 + 0.22 * amp))
+        bloom.setColorAt(0.42, _with_alpha(main, 0.13 + 0.14 * amp))
+        bloom.setColorAt(1.0, _with_alpha(main, 0.0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(bloom))
+        p.drawEllipse(QPointF(cx, cy), bloom_r, bloom_r)
+
         p.drawPixmap(self._box.topLeft(), self._under)
 
         # spectrum ticks on the platform rim: the voice, standing up off the floor
         n_t = 64
         ang = np.linspace(0, 2 * math.pi, n_t, endpoint=False) + spin * 0.25
         wob = 0.5 + 0.5 * np.sin(ang * 5.0 + spin * 6.0) * np.cos(ang * 3.0 - spin * 2.3)
-        h = 0.03 + (0.20 * amp * wob if live else 0.0)
+        h = 0.03 + (0.22 * amp * wob if live else 0.015 * wob)
         base = np.vstack([np.cos(ang) * 1.20, np.full(n_t, _FLOOR_Y), np.sin(ang) * 1.20])
         tip = base.copy()
         tip[1] += h
@@ -222,10 +233,10 @@ class Reactor3D:
         bXl, bYl, tXl, tYl = bX.tolist(), bY.tolist(), tX.tolist(), tY.tolist()
         front = (bZ >= 0).tolist()
         col_t = acc if live else main
-        for want, a in ((False, 0.25), (True, 0.65)):
+        for want, a in ((False, 0.28), (True, 0.72)):
             lines = [QLineF(bXl[i], bYl[i], tXl[i], tYl[i]) for i in range(n_t) if front[i] == want]
             if lines:
-                p.setPen(QPen(_with_alpha(col_t, a * (0.5 + amp)), 1.4))
+                p.setPen(QPen(_with_alpha(col_t, a * (0.5 + amp)), 1.5))
                 p.drawLines(lines)
 
         # light beam from the platform up into the core: bright on its axis,
@@ -236,7 +247,7 @@ class Reactor3D:
         top = cy - r * 0.05
         hg = QLinearGradient(fx - beam_w, 0, fx + beam_w, 0)
         hg.setColorAt(0.0, _with_alpha(main, 0.0))
-        hg.setColorAt(0.5, _with_alpha(main, 0.16 + 0.22 * amp))
+        hg.setColorAt(0.5, _with_alpha(acc if live else main, 0.16 + 0.24 * amp))
         hg.setColorAt(1.0, _with_alpha(main, 0.0))
         p.save()
         p.setPen(Qt.PenStyle.NoPen)
@@ -247,13 +258,15 @@ class Reactor3D:
             p.drawRect(QRectF(fx - beam_w, top + hgt * k / steps, beam_w * 2, hgt / steps + 0.5))
         p.restore()
 
-        # the rings: two gyroscope rings and the equatorial orbit
+        # the rings: three gyroscope rings + equatorial orbit for richer parallax
         rings = (
-            (self._project(_ry(spin * 0.9) @ _rz(math.radians(64)) @ (self._ring * 0.90), cx, cy, r),
-             acc, 0.80, 1.7),
+            (self._project(_ry(spin * 0.9) @ _rz(math.radians(64)) @ (self._ring * 0.92), cx, cy, r),
+             acc, 0.85, 1.8),
             (self._project(_ry(-spin * 1.25) @ _rx(math.radians(58)) @ (self._ring * 0.78), cx, cy, r),
-             main, 0.62, 1.3),
-            (self._project(self._ring * 1.08, cx, cy, r), main, 0.45, 1.1),
+             main, 0.68, 1.4),
+            (self._project(self._ring * 1.08, cx, cy, r), main, 0.50, 1.15),
+            (self._project(_rz(spin * 0.55) @ _rx(math.radians(28)) @ (self._ring * 0.66), cx, cy, r),
+             white, 0.42, 1.0),
         )
         # meridians turn with the globe; the latitudes are in the cached layers
         spin_g = _ry(spin * 0.6)
@@ -264,24 +277,30 @@ class Reactor3D:
         for X, Y, Z, _s in meridians:
             self._cued(p, X, Y, Z, main, 0.5, 0.16, 1.0, "back")
 
-        # the sphere — lit from the upper left, translucent like a hologram
+        # the sphere — crisp glass refraction gradient matching the mobile orb
         sr = r * _SPHERE
-        shade = QRadialGradient(QPointF(cx, cy), sr, QPointF(cx - sr * 0.38, cy - sr * 0.42))
-        shade.setColorAt(0.0, _with_alpha(white, 0.55 + 0.3 * amp))
-        shade.setColorAt(0.18, _with_alpha(main, 0.55 + 0.25 * amp))
-        shade.setColorAt(0.70, _with_alpha(main, 0.16))
-        shade.setColorAt(1.0, _with_alpha(main, 0.05))
+        shade = QRadialGradient(QPointF(cx, cy), sr, QPointF(cx - sr * 0.36, cy - sr * 0.40))
+        shade.setColorAt(0.0, _with_alpha(white, 0.78 + 0.22 * amp))
+        shade.setColorAt(0.22, _with_alpha(acc, 0.58 + 0.25 * amp))
+        shade.setColorAt(0.62, _with_alpha(main, 0.34 + 0.18 * amp))
+        shade.setColorAt(1.0, _with_alpha(main, 0.08))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(shade))
         p.drawEllipse(QPointF(cx, cy), sr, sr)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(_with_alpha(main, 0.65), 1.3))
+        p.setPen(QPen(_with_alpha(acc if live else main, 0.78), 1.4))
         p.drawEllipse(QPointF(cx, cy), sr, sr)
+
+        # reactive inner energy ring
+        pulse_r = sr * (0.58 + 0.22 * amp)
+        p.setPen(QPen(_with_alpha(white, 0.35 + 0.40 * amp), 1.2))
+        p.drawEllipse(QPointF(cx, cy), pulse_r, pulse_r)
+
         # the heart: brightens and swells with the voice
-        hr = sr * (0.20 + 0.16 * amp) * 2.4
+        hr = sr * (0.22 + 0.18 * amp) * 2.4
         heart = QRadialGradient(cx, cy, hr)
-        heart.setColorAt(0.0, _with_alpha(white, 0.95))
-        heart.setColorAt(0.25, _with_alpha(acc if live else main, 0.75))
+        heart.setColorAt(0.0, _with_alpha(white, 0.98))
+        heart.setColorAt(0.25, _with_alpha(acc if live else main, 0.82))
         heart.setColorAt(1.0, _with_alpha(main, 0.0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(heart))
@@ -289,34 +308,38 @@ class Reactor3D:
 
         p.drawPixmap(self._box.topLeft(), self._lat_front)
         for X, Y, Z, _s in meridians:
-            self._cued(p, X, Y, Z, main, 0.46, 0.16, 1.0, "front")
+            self._cued(p, X, Y, Z, main, 0.48, 0.18, 1.0, "front")
         for (X, Y, Z, _s), col, a, w in rings:
             self._cued(p, X, Y, Z, col, a, a * 0.55, w, "front")
 
-        # tracers riding the orbit ring
+        # comet-trail tracers riding the orbit ring
         (X, Y, Z, _s), _c, _a, _w = rings[2]
         p.setPen(Qt.PenStyle.NoPen)
         for k in range(3):
-            i = int((k * _N_RING / 3 + spin * 7.0) % _N_RING)
-            depth = float(Z[i])
-            rad = (2.2 + 1.6 * max(0.0, depth)) * 3
-            x, y = float(X[i]), float(Y[i])
-            tg = QRadialGradient(x, y, rad)
-            tg.setColorAt(0.0, _with_alpha(white, 0.9 if depth >= 0 else 0.35))
-            tg.setColorAt(0.35, _with_alpha(acc, 0.6 if depth >= 0 else 0.2))
-            tg.setColorAt(1.0, _with_alpha(acc, 0.0))
-            p.setBrush(QBrush(tg))
-            p.drawEllipse(QPointF(x, y), rad, rad)
+            head = int((k * _N_RING / 3 + spin * 7.0) % _N_RING)
+            for tail in range(3):
+                i = (head - tail * 2) % _N_RING
+                depth = float(Z[i])
+                fade = 1.0 - tail * 0.32
+                rad = (2.3 + 1.6 * max(0.0, depth)) * (3.0 - tail * 0.7)
+                x, y = float(X[i]), float(Y[i])
+                tg = QRadialGradient(x, y, rad)
+                tg.setColorAt(0.0, _with_alpha(white, (0.95 if depth >= 0 else 0.35) * fade))
+                tg.setColorAt(0.35, _with_alpha(acc, (0.65 if depth >= 0 else 0.22) * fade))
+                tg.setColorAt(1.0, _with_alpha(acc, 0.0))
+                p.setBrush(QBrush(tg))
+                p.drawEllipse(QPointF(x, y), rad, rad)
 
-        # drifting motes around the core
+        # drifting motes around the core (depth-tinted between main and accent)
         a = np.array([ph + spin * sp for _r0, ph, _y, sp in self._motes])
         r0 = np.array([m[0] for m in self._motes])
         pts = np.vstack([np.cos(a) * r0, np.array([m[2] for m in self._motes]), np.sin(a) * r0])
         MX, MY, MZ, _ = self._project(pts, cx, cy, r)
-        for x, y, d in zip(MX.tolist(), MY.tolist(), MZ.tolist()):
+        for idx, (x, y, d) in enumerate(zip(MX.tolist(), MY.tolist(), MZ.tolist())):
             d = max(0.0, d)
-            p.setBrush(QBrush(_with_alpha(main, 0.25 + 0.35 * d)))
-            p.drawEllipse(QPointF(x, y), 1.1 + 0.8 * d, 1.1 + 0.8 * d)
+            mcol = acc if idx % 3 == 0 else main
+            p.setBrush(QBrush(_with_alpha(mcol, 0.28 + 0.42 * d)))
+            p.drawEllipse(QPointF(x, y), 1.2 + 0.9 * d, 1.2 + 0.9 * d)
 
         # the name, standing on the front edge of the platform
         if name:

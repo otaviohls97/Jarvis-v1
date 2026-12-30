@@ -489,11 +489,12 @@ class HoloAvatar:
         amp = self._glow
         verts, norms = self._pose()
 
-        # ── aura ────────────────────────────────────────────────────────────
-        ar = r * 1.95
+        # ── dual-tone volumetric aura ───────────────────────────────────────
+        ar = r * 2.05
         grad = QRadialGradient(cx, cy, ar)
-        grad.setColorAt(0.00, _c(primary, 34 + 66 * amp))
-        grad.setColorAt(0.38, _c(primary, 20 + 40 * amp))
+        grad.setColorAt(0.00, _c(accent, 32 + 52 * amp))
+        grad.setColorAt(0.28, _c(primary, 38 + 56 * amp))
+        grad.setColorAt(0.58, _c(primary, 14 + 26 * amp))
         grad.setColorAt(1.00, _c(primary, 0))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(grad))
@@ -542,14 +543,16 @@ class HoloAvatar:
         bx, by = xs[b][vis], ys[b][vis]
         cxx, cyy = xs[c][vis], ys[c][vis]
 
-        # A rim term for the glass edge plus a key light high on the left. The
-        # light leans off-axis on purpose: weight it towards the camera and
-        # every front-facing facet returns the same value, which is a flat mask.
-        fres = np.clip(1.0 - nz, 0.0, 2.0) ** 1.7
-        lam = np.clip(fn[:, 0] * -0.55 + fn[:, 1] * 0.50 + nz * 0.52, 0.0, 1.0)
-        bright = 0.26 + 0.20 * fres + 0.66 * lam ** 1.05
+        # Key light (upper left), soft bounce fill (lower right), Fresnel glass
+        # rim, and a subtle Blinn-Phong specular highlight for crisp 3D relief.
+        fres = np.clip(1.0 - nz, 0.0, 2.0) ** 1.6
+        lam_key = np.clip(fn[:, 0] * -0.56 + fn[:, 1] * 0.48 + nz * 0.56, 0.0, 1.0)
+        lam_fill = np.clip(fn[:, 0] * 0.48 + fn[:, 1] * -0.35 + nz * 0.30, 0.0, 1.0)
+        # Half-vector between camera (0, 0, 1) and key light
+        spec = np.clip(fn[:, 0] * -0.30 + fn[:, 1] * 0.26 + nz * 0.91, 0.0, 1.0) ** 14
+        bright = 0.22 + 0.24 * fres + 0.58 * (lam_key ** 1.08) + 0.14 * lam_fill + 0.22 * spec
         bright *= (self._fade[a][vis] + self._fade[b][vis] + self._fade[c][vis]) / 3.0
-        bright *= 0.88 + 0.24 * amp
+        bright *= 0.88 + 0.26 * amp
 
         idx = np.clip((bright * _LUT_N).astype(np.int32), 0, _LUT_N - 1)
 
@@ -668,12 +671,26 @@ class HoloAvatar:
                 gx = br.center().x() + self._gaze[0] * br.width() * 0.16
                 gy = br.center().y() + self._gaze[1] * br.height() * 0.20
                 cpt = QPointF(gx, gy)
-                rad = min(br.height() * 0.62, br.width() * 0.20)
+                rad = min(br.height() * 0.64, br.width() * 0.21)
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QBrush(_c(accent, (70 + 60 * amp) * face * vis)))
-                p.drawEllipse(cpt, rad, rad * vis)            # iris
-                p.setBrush(QBrush(_c(accent, 245 * face * vis)))
-                p.drawEllipse(cpt, rad * 0.42, rad * 0.42 * vis)   # pupil
+                # soft ambient glow around the eye
+                halo_r = rad * 2.1
+                eh = QRadialGradient(cpt, halo_r)
+                eh.setColorAt(0.0, _c(accent, (55 + 50 * amp) * face * vis))
+                eh.setColorAt(1.0, _c(accent, 0))
+                p.setBrush(QBrush(eh))
+                p.drawEllipse(cpt, halo_r, halo_r * vis)
+                # layered iris & bright core
+                p.setBrush(QBrush(_c(accent, (105 + 75 * amp) * face * vis)))
+                p.drawEllipse(cpt, rad, rad * vis)
+                p.setBrush(QBrush(_c(primary, 200 * face * vis)))
+                p.drawEllipse(cpt, rad * 0.62, rad * 0.62 * vis)
+                p.setBrush(QBrush(_c(accent, 250 * face * vis)))
+                p.drawEllipse(cpt, rad * 0.38, rad * 0.38 * vis)
+                # crisp specular catchlight
+                cl = QPointF(gx - rad * 0.28, gy - rad * 0.28 * vis)
+                p.setBrush(QBrush(_c(QColor(248, 250, 252), 235 * face * vis)))
+                p.drawEllipse(cl, max(1.0, rad * 0.20), max(1.0, rad * 0.20 * vis))
 
         # ── brows ───────────────────────────────────────────────────────────
         p.setBrush(Qt.BrushStyle.NoBrush)
