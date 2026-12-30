@@ -137,9 +137,21 @@ public class JarvisBackgroundService extends Service {
     private void speak(String text) {
         if (text == null || text.trim().isEmpty() || tts == null || !ttsReady) return;
         try {
-            tts.setLanguage(new Locale("pt", "BR"));
-            tts.setPitch(0.84f);
-            tts.setSpeechRate(0.94f);
+            Locale ptBr = new Locale("pt", "BR");
+            tts.setLanguage(ptBr);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && tts.getVoices() != null) {
+                for (android.speech.tts.Voice v : tts.getVoices()) {
+                    if (v.getLocale() != null && "pt".equalsIgnoreCase(v.getLocale().getLanguage())) {
+                        String n = v.getName().toLowerCase(Locale.ROOT);
+                        if (n.contains("male") || n.contains("ptd") || n.contains("pte") || n.contains("ricardo") || n.contains("felipe")) {
+                            tts.setVoice(v);
+                            break;
+                        }
+                    }
+                }
+            }
+            tts.setPitch(0.80f);
+            tts.setSpeechRate(0.93f);
             tts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg_utt");
         } catch (Exception ignored) {
         }

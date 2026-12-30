@@ -461,7 +461,10 @@
                       res.handledBy === 'gemini-mobile' ? '[Gemini] ' :
                       res.handledBy === 'offline-queued' ? '[Fila Offline] ' : '';
           addMsg('j', tag + res.reply);
-          speakText(res.reply, forceSpeak);
+          const isOffline = (typeof navigator !== 'undefined' && !navigator.onLine) || !geminiKey;
+          if (isOffline || forceSpeak) {
+            speakText(res.reply, forceSpeak || isOffline);
+          }
         } else if (res.handledBy === 'pc-jarvis') {
           addMsg('sys', 'Delegado ao Jarvis no PC…');
         }
@@ -786,6 +789,9 @@
     } else {
       addMsg('sys', 'Sem conexão com o servidor do Jarvis. Usando agente móvel Gemma offline — reconectará automaticamente quando disponível.');
     }
+    if (geminiKey) {
+      maybeAutoInstallGemma();
+    }
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(() => {
       if (phoneKey && pcOnline && window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().autoSync) {
@@ -812,6 +818,29 @@
     }
   });
 
+  const DEFAULT_GEMMA_URL = 'https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf';
+  const DEFAULT_GEMMA_FILE = 'gemma-4-E4B-it-Q4_K_M.gguf';
+
+  function maybeAutoInstallGemma() {
+    if ($('gemma-dl-url') && !$('gemma-dl-url').value.trim()) {
+      $('gemma-dl-url').value = DEFAULT_GEMMA_URL;
+    }
+    if (!window.JarvisAndroid || !window.JarvisAndroid.getGemmaModelStatus || !window.JarvisAndroid.downloadGemmaModel) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const st = JSON.parse(window.JarvisAndroid.getGemmaModelStatus());
+      if (!st.installed && !st.downloading) {
+        if ($('gemma-dl-status')) {
+          $('gemma-dl-status').textContent = 'Iniciando download automático do Gemma 4 E4B em segundo plano…';
+        }
+        addMsg('sys', 'Baixando Gemma 4 E4B em segundo plano. Ele será instalado e configurado automaticamente ao concluir.');
+        window.JarvisAndroid.downloadGemmaModel(DEFAULT_GEMMA_URL, DEFAULT_GEMMA_FILE);
+      }
+    } catch (_) {}
+  }
+
   // ── Event wiring ──
   if ($('gemini-login-btn')) {
     $('gemini-login-btn').onclick = async () => {
@@ -826,6 +855,7 @@
       if ($('gemini-login-input')) $('gemini-login-input').value = '';
       setStatus('online', 'GEMINI LIVE');
       await showApp();
+      maybeAutoInstallGemma();
     };
   }
 

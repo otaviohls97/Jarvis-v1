@@ -727,14 +727,28 @@ public class MainActivity extends Activity {
                 File part = new File(gemmaDir(), safeName + ".part");
                 HttpURLConnection conn = null;
                 try {
-                    conn = (HttpURLConnection) new URL(rawUrl).openConnection();
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    conn.setInstanceFollowRedirects(true);
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        throw new Exception("HTTP " + code);
+                    String nextUrl = rawUrl;
+                    for (int hop = 0; hop < 8; hop++) {
+                        conn = (HttpURLConnection) new URL(nextUrl).openConnection();
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(30000);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("User-Agent", "JarvisCompanion/1.0");
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (loc == null || loc.isEmpty()) throw new Exception("Redirect sem Location");
+                            nextUrl = new URL(new URL(nextUrl), loc).toString();
+                            continue;
+                        }
+                        if (code < 200 || code >= 300) {
+                            throw new Exception("HTTP " + code);
+                        }
+                        break;
                     }
+                    if (conn == null) throw new Exception("Muitos redirecionamentos no download");
                     long total = conn.getContentLengthLong();
                     long done = 0;
                     int lastPct = -1;
@@ -993,8 +1007,9 @@ public class MainActivity extends Activity {
                                 ? Locale.forLanguageTag(langTag.replace('_', '-'))
                                 : new Locale("pt", "BR");
                         offlineTts.setLanguage(loc);
-                        offlineTts.setPitch(0.84f);
-                        offlineTts.setSpeechRate(0.94f);
+                        selectJarvisVoice(offlineTts, loc);
+                        offlineTts.setPitch(0.80f);
+                        offlineTts.setSpeechRate(0.93f);
                         offlineTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "jarvis_offline_utt");
                     } catch (Exception ignored) {
                     }
@@ -1130,6 +1145,24 @@ public class MainActivity extends Activity {
                 runOnUiThread(afterReady);
             }
         });
+    }
+
+    private void selectJarvisVoice(TextToSpeech engine, Locale loc) {
+        if (engine == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        try {
+            if (engine.getVoices() == null) return;
+            String wantLang = loc != null ? loc.getLanguage() : "pt";
+            for (android.speech.tts.Voice v : engine.getVoices()) {
+                if (v.getLocale() != null && wantLang.equalsIgnoreCase(v.getLocale().getLanguage())) {
+                    String n = v.getName().toLowerCase(Locale.ROOT);
+                    if (n.contains("male") || n.contains("ptd") || n.contains("pte") || n.contains("ricardo") || n.contains("felipe")) {
+                        engine.setVoice(v);
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void emitVoiceResult(String callbackName, boolean ok, String text, String error) {

@@ -65,7 +65,7 @@
     return {
       gemmaEnabled: true,
       gemmaUrl: 'http://127.0.0.1:11434',
-      gemmaModel: 'gemma3:4b',
+      gemmaModel: 'gemma-4-E4B-it-Q4_K_M',
       preferLocal: true,
       autoSync: true,
     };
