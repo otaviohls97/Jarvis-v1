@@ -13,6 +13,8 @@ config/api_keys.json
 config/certs/
 # A LINKED WhatsApp session: committing it hands somebody your account
 config/whatsapp_web/
+# Local Voice ID biometrics (never committed)
+config/voiceid/
 integrations/meowcaller/.build-work/
 .meow-test-work/
 # Google OAuth tokens and client secrets (Gmail / Calendar plugins)
@@ -26,6 +28,8 @@ integrations/meowcaller/.build-work/
 memory/long_term.json
 memory/phone_routines.json
 memory/phone_taught.json
+memory/phone_events.json
+memory/phone_mobile_tasks.json
 memory/telegram_calls/
 memory/telegram_call_media/
 memory/*.db

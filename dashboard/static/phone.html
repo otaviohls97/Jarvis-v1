@@ -86,10 +86,19 @@
       <div class="scroll-body">
         <div class="card">
           <div class="card-head">
-            <span class="card-title">Memória no PC</span>
+            <span class="card-title">Sincronização Bidirecional (App ⇄ PC)</span>
+            <button id="sync-now-btn" class="btn btn-primary btn-sm">Sincronizar</button>
+          </div>
+          <div id="sync-status" class="card-sub">Aguardando sincronização com o Jarvis no PC…</div>
+          <div id="pc-agenda-box" class="card-sub"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Memória Compartilhada (Móvel + PC)</span>
             <button id="clear-hist-btn" class="btn btn-danger btn-sm">Limpar chat</button>
           </div>
-          <div class="card-sub">Tudo que você salva ou apaga aqui atualiza diretamente o <code>long_term.json</code> no seu PC. Senhas, tokens e cartões são bloqueados.</div>
+          <div class="card-sub">Novas memórias ficam salvas localmente no agente móvel e são enviadas ao <code>long_term.json</code> do Jarvis no PC ao sincronizar. Senhas, tokens e cartões são bloqueados.</div>
           <div class="btn-row">
             <select id="mem-cat" class="select" style="max-width:140px;">
               <option value="notes">Notas</option>
@@ -102,7 +111,7 @@
             <input id="mem-key" class="input" style="flex:1;" type="text" placeholder="Chave (ex.: estacionamento)">
           </div>
           <input id="mem-val" class="input" type="text" placeholder="Valor (ex.: nível 3, vaga B12)">
-          <button id="mem-add-btn" class="btn btn-primary">Salvar na memória do PC</button>
+          <button id="mem-add-btn" class="btn btn-primary">Salvar na memória</button>
           <div id="mem-status"></div>
         </div>
 
@@ -118,7 +127,7 @@
         </div>
 
         <div class="card">
-          <span class="card-title">Tarefas em segundo plano</span>
+          <span class="card-title">Tarefas (Em execução &amp; Concluídas)</span>
           <div id="tasks-list" style="display:flex;flex-direction:column;gap:8px;"></div>
         </div>
       </div>
@@ -171,6 +180,37 @@
         </div>
 
         <div class="card">
+          <span class="card-title">Agente Móvel (Gemma Local)</span>
+          <div class="card-sub">Executa tarefas leves diretamente no agente móvel via Gemma e delega tarefas pesadas ao Jarvis no PC.</div>
+          <div class="setting-row">
+            <div><div class="label">Priorizar execução local</div></div>
+            <input id="pref-prefer-local" type="checkbox" checked>
+          </div>
+          <div class="setting-row">
+            <div><div class="label">Ativar modelo Gemma local</div></div>
+            <input id="pref-gemma-enabled" type="checkbox" checked>
+          </div>
+          <input id="pref-gemma-url" class="input" type="url" placeholder="http://127.0.0.1:11434">
+          <input id="pref-gemma-model" class="input" type="text" placeholder="gemma3:4b">
+          <button id="pref-gemma-save" class="btn btn-primary btn-sm">Salvar agente móvel</button>
+          <div id="gemma-cfg-status" class="card-sub"></div>
+        </div>
+
+        <div class="card">
+          <span class="card-title">Biometria por Voz (Voice ID)</span>
+          <div id="vid-status" class="card-sub">Verificando estado da biometria…</div>
+          <div class="setting-row">
+            <div><div class="label">Ativar verificação de voz</div></div>
+            <input id="vid-enabled" type="checkbox">
+          </div>
+          <div class="btn-row">
+            <button id="vid-enroll-btn" class="btn btn-primary btn-sm">Gravar amostra (2,5s)</button>
+            <button id="vid-verify-btn" class="btn btn-sm">Verificar voz</button>
+            <button id="vid-forget-btn" class="btn btn-danger btn-sm">Apagar biometria</button>
+          </div>
+        </div>
+
+        <div class="card">
           <span class="card-title">Idioma e Voz</span>
           <div class="setting-row">
             <div>
@@ -217,10 +257,9 @@
         <div class="card">
           <span class="card-title">Privacidade e Arquitetura</span>
           <div class="card-sub">
-            • Toda a memória (<code>long_term.json</code>), histórico, rotinas e tarefas ensinadas ficam <strong>no seu PC</strong>.<br>
-            • Nenhuma chave de API (Gemini, OpenAI, etc.) é enviada ao celular.<br>
-            • Use Tailscale Serve para acesso privado pela internet sem abrir portas no roteador.<br>
-            • Revogue todos os aparelhos a qualquer momento com <code>python -m core.phone_link unpair</code>.
+            • O agente móvel executa tarefas leves via Gemma local e sincroniza memórias, agenda e tarefas bidirecionalmente com o PC.<br>
+            • Biometria por voz (Voice ID) processada e armazenada apenas localmente em <code>config/voiceid/</code>.<br>
+            • Nenhuma chave de API (Gemini, OpenAI, etc.) é enviada ao celular.
           </div>
         </div>
       </div>
@@ -235,6 +274,7 @@
     </nav>
   </div>
 
+  <script src="/phone_agent.js"></script>
   <script src="/phone.js"></script>
 </body>
 </html>

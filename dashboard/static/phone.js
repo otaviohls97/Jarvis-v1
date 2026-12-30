@@ -297,14 +297,92 @@
     const clean = (text || '').trim();
     if (!clean) return;
     addMsg('u', clean);
-    try {
+    const agent = window.JarvisMobileAgent;
+    const delegatePC = async (cmd) => {
       await api('/api/phone/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean }),
+        body: JSON.stringify({ text: cmd }),
       });
+    };
+    if (agent) {
+      try {
+        const res = await agent.handleCommand(clean, phoneKey ? delegatePC : null);
+        if (res.reply) {
+          const tag = res.handledBy === 'gemma-mobile' ? '[Móvel · Gemma] ' :
+                      res.handledBy === 'local-mobile' ? '[Móvel · Local] ' : '';
+          addMsg('j', tag + res.reply);
+          speakText(res.reply);
+        } else if (res.handledBy === 'pc-jarvis') {
+          addMsg('sys', 'Delegado ao Jarvis no PC…');
+        }
+        return;
+      } catch (err) {
+        addMsg('sys', 'Erro ao processar comando: ' + err.message);
+        return;
+      }
+    }
+    try {
+      await delegatePC(clean);
     } catch (err) {
       addMsg('sys', 'Erro ao enviar ao PC: ' + err.message);
+    }
+  }
+
+  let syncTimer = null;
+
+  function renderSyncSnapshot() {
+    const agent = window.JarvisMobileAgent;
+    if (!agent) return;
+    const m = agent.getMemory();
+    const pending = agent.pendingSyncCount();
+    const stEl = $('sync-status');
+    if (stEl) {
+      const when = m.last_sync ? m.last_sync.replace('T', ' ') : 'ainda não sincronizado';
+      stEl.textContent = `Última sincronização: ${when} · Pendentes no celular: ${pending}`;
+    }
+    const agBox = $('pc-agenda-box');
+    if (agBox) {
+      const snap = m.pc_snapshot || {};
+      const ag = (snap.agenda || []).slice(0, 5);
+      const run = (snap.running_tasks || []).length;
+      const done = (snap.completed_tasks || []).length;
+      agBox.textContent = `PC: ${ag.length} item(ns) de agenda/rotinas · ${run} tarefa(s) em execução · ${done} concluída(s).`;
+    }
+  }
+
+  async function runSync(showToast) {
+    const agent = window.JarvisMobileAgent;
+    if (!agent || !phoneKey) return;
+    try {
+      const data = await agent.syncWithPC(api);
+      renderSyncSnapshot();
+      if (showToast) {
+        const r = data.received || {};
+        addMsg('sys', `Sincronizado! Enviado ao PC: ${r.memories || 0} mem., ${r.events || 0} eventos, ${r.mobile_tasks || 0} tarefas móvel.`);
+      }
+      if ($('tab-memory').classList.contains('active')) {
+        loadMemory($('mem-search').value.trim());
+        loadTasks();
+      }
+    } catch (err) {
+      if (showToast && $('sync-status')) {
+        $('sync-status').textContent = 'Falha na sincronização: ' + err.message;
+      }
+    }
+  }
+
+  async function loadVoiceIdStatus() {
+    const el = $('vid-status');
+    if (!el || !phoneKey) return;
+    try {
+      const st = await api('/api/phone/voice-id/status');
+      $('vid-enabled').checked = !!st.enabled;
+      el.textContent = st.enrolled
+        ? `Cadastrada (${st.samples} amostra(s) · motor: ${st.backend}). Frase sugerida: "${(st.lines || [])[0] || ''}"`
+        : `Não cadastrada (motor local: ${st.backend}). Grave uma amostra de fala.`;
+    } catch (err) {
+      el.textContent = 'Voice ID indisponível: ' + err.message;
     }
   }
 
@@ -473,9 +551,9 @@
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === tab));
     if (tab === 'vision') startCamera(cameraFacing);
     else stopCamera();
-    if (tab === 'memory') { loadMemory($('mem-search').value.trim()); loadTasks(); }
+    if (tab === 'memory') { renderSyncSnapshot(); loadMemory($('mem-search').value.trim()); loadTasks(); }
     if (tab === 'routines') { loadRoutines(); loadTaught(); }
-    if (tab === 'settings') checkStatus();
+    if (tab === 'settings') { checkStatus(); loadVoiceIdStatus(); }
   }
 
   function showPair(errText) {
@@ -496,7 +574,15 @@
     if (ok) {
       await loadLanguages();
       await loadHistory();
+      await runSync(false);
+      await loadVoiceIdStatus();
       connectWS();
+      if (syncTimer) clearInterval(syncTimer);
+      syncTimer = setInterval(() => {
+        if (phoneKey && window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().autoSync) {
+          runSync(false);
+        }
+      }, 60000);
     }
   }
 
@@ -543,19 +629,25 @@
     const status = $('mem-status');
     status.textContent = '';
     try {
-      await api('/api/phone/memory', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          category: $('mem-cat').value,
-          key: $('mem-key').value.trim(),
-          value: $('mem-val').value.trim(),
-        }),
-      });
+      const cat = $('mem-cat').value;
+      const key = $('mem-key').value.trim();
+      const val = $('mem-val').value.trim();
+      if (window.JarvisMobileAgent) {
+        const localRes = window.JarvisMobileAgent.addMemory(key, val, cat);
+        if (!localRes.ok) throw new Error(localRes.error);
+      }
+      if (phoneKey) {
+        await api('/api/phone/memory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: cat, key, value: val }),
+        });
+        await runSync(false);
+      }
       $('mem-key').value = '';
       $('mem-val').value = '';
       status.className = 'ok-text';
-      status.textContent = 'Salvo na memória do PC.';
+      status.textContent = 'Salvo no agente móvel e sincronizado com o PC.';
       loadMemory($('mem-search').value.trim());
     } catch (err) {
       status.className = 'err-text';
@@ -660,6 +752,92 @@
     setStatus('', 'OFFLINE');
     showPair('');
   };
+
+  // Bidirectional sync button
+  if ($('sync-now-btn')) $('sync-now-btn').onclick = () => runSync(true);
+
+  // Gemma mobile agent settings
+  if (window.JarvisMobileAgent) {
+    const aCfg = window.JarvisMobileAgent.getConfig();
+    if ($('pref-prefer-local')) $('pref-prefer-local').checked = !!aCfg.preferLocal;
+    if ($('pref-gemma-enabled')) $('pref-gemma-enabled').checked = !!aCfg.gemmaEnabled;
+    if ($('pref-gemma-url')) $('pref-gemma-url').value = aCfg.gemmaUrl || '';
+    if ($('pref-gemma-model')) $('pref-gemma-model').value = aCfg.gemmaModel || 'gemma3:4b';
+    if ($('pref-gemma-save')) {
+      $('pref-gemma-save').onclick = () => {
+        window.JarvisMobileAgent.updateConfig({
+          preferLocal: $('pref-prefer-local').checked,
+          gemmaEnabled: $('pref-gemma-enabled').checked,
+          gemmaUrl: $('pref-gemma-url').value.trim(),
+          gemmaModel: $('pref-gemma-model').value.trim() || 'gemma3:4b',
+        });
+        $('gemma-cfg-status').textContent = 'Configurações do agente móvel salvas.';
+      };
+    }
+  }
+
+  // Voice ID controls
+  if ($('vid-enabled')) {
+    $('vid-enabled').onchange = async (e) => {
+      try {
+        await api('/api/phone/voice-id/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: e.target.checked }),
+        });
+        loadVoiceIdStatus();
+      } catch (err) {
+        $('vid-status').textContent = 'Erro: ' + err.message;
+      }
+    };
+  }
+  if ($('vid-enroll-btn')) {
+    $('vid-enroll-btn').onclick = async () => {
+      const el = $('vid-status');
+      el.textContent = 'Gravando sua voz por 2,5 segundos… fale agora!';
+      try {
+        const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        const fd = new FormData();
+        fd.append('file', wav, 'enroll.wav');
+        const res = await fetch('/api/phone/voice-id/enroll', { method: 'POST', headers: headers(), body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        el.textContent = `Amostra cadastrada! Total: ${data.samples} amostra(s).`;
+        loadVoiceIdStatus();
+      } catch (err) {
+        el.textContent = 'Falha ao cadastrar voz: ' + err.message;
+      }
+    };
+  }
+  if ($('vid-verify-btn')) {
+    $('vid-verify-btn').onclick = async () => {
+      const el = $('vid-status');
+      el.textContent = 'Gravando para verificar por 2,5 segundos… fale agora!';
+      try {
+        const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        const fd = new FormData();
+        fd.append('file', wav, 'verify.wav');
+        const res = await fetch('/api/phone/voice-id/verify', { method: 'POST', headers: headers(), body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        el.textContent = data.verified
+          ? `Voz confirmada! (score: ${data.score ?? 'curto'})`
+          : `Voz não reconhecida (score: ${data.score}, mínimo: ${data.threshold}).`;
+      } catch (err) {
+        el.textContent = 'Falha ao verificar voz: ' + err.message;
+      }
+    };
+  }
+  if ($('vid-forget-btn')) {
+    $('vid-forget-btn').onclick = async () => {
+      try {
+        await api('/api/phone/voice-id', { method: 'DELETE' });
+        loadVoiceIdStatus();
+      } catch (err) {
+        $('vid-status').textContent = 'Erro: ' + err.message;
+      }
+    };
+  }
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

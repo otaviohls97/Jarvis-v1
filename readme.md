@@ -154,6 +154,9 @@ Dependências opcionais adicionais:
 | `DELETE` | `/api/phone/taught/{id}` | Remove tarefa ensinada |
 | `POST` | `/api/phone/taught/{id}/run` | Envia execução da tarefa ensinada ao PC |
 | `GET` / `POST` | `/api/phone/languages` / `/api/phone/language` | Lista e sincroniza os 30 idiomas de interface e voz |
+| `POST` | `/api/phone/sync` | Sincronização bidirecional (memórias, eventos e tarefas móveis ⇄ agenda, tarefas em execução/concluídas e memórias do PC) |
+| `GET` / `DELETE` | `/api/phone/voice-id/status` / `/api/phone/voice-id` | Consulta ou remove a biometria por voz (Voice ID) local |
+| `POST` | `/api/phone/voice-id/enroll` / `verify` / `toggle` | Cadastra amostra de voz, verifica locutor ou ativa/desativa Voice ID |
 | `GET` | `/api/phone/brief` | Resumo do dia com métricas do PC e contagens |
 | `GET` | `/api/phone/tasks` | Lista tarefas recentes em segundo plano |
 | `WS` | `/ws` | Canal em tempo real (aceita `token` ou `phone_key`) |

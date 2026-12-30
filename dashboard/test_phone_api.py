@@ -244,6 +244,116 @@ class DashboardPhoneApiTests(unittest.TestCase):
             mock_upd.assert_called_once_with(ui_language="es", conversation_language="es")
             mock_set.assert_called_once_with("es", sure=True)
 
+    def test_phone_agent_static_route_and_bidirectional_sync(self):
+        from dashboard import phone_api
+        from memory import memory_manager
+
+        self.assertEqual(self.client.get("/phone_agent.js").status_code, 200)
+
+        tmp = Path(self._tmp.name)
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key}
+        self.assertEqual(self.client.post("/api/phone/sync", json={}).status_code, 401)
+
+        fake_tasks = [
+            {"id": "t1", "agent": "researcher", "status": "running", "prompt": "Pesquisar IA"},
+            {"id": "t2", "agent": "secretary", "status": "completed", "prompt": "Resumo da reunião"},
+        ]
+        with mock.patch.object(memory_manager, "MEMORY_PATH", tmp / "long_term.json"), \
+             mock.patch.object(memory_manager, "_sync_associative_memory", return_value=None), \
+             mock.patch.object(phone_api, "ROUTINES_FILE", tmp / "routines.json"), \
+             mock.patch.object(phone_api, "MOBILE_EVENTS_FILE", tmp / "events.json"), \
+             mock.patch.object(phone_api, "MOBILE_TASKS_FILE", tmp / "mtasks.json"), \
+             mock.patch.object(phone_api, "_list_tasks", return_value=fake_tasks):
+            # Seed a PC routine/agenda item
+            self.client.post(
+                "/api/phone/routines",
+                headers=headers,
+                json={"name": "Reunião matinal", "trigger": "agenda", "steps": ["resumo"]},
+            )
+            res = self.client.post(
+                "/api/phone/sync",
+                headers=headers,
+                json={
+                    "memories": [
+                        {"category": "notes", "key": "cafe", "value": "sem açúcar"},
+                        {"category": "notes", "key": "secret", "value": "sk-1234567890abcdefghijklmnop"},
+                    ],
+                    "events": [
+                        {"id": "ev1", "text": "Respondeu lembrete no celular via Gemma", "source": "gemma-mobile"},
+                    ],
+                    "mobile_tasks": [
+                        {"id": "mt1", "title": "Anotar compra", "status": "completed", "agent": "gemma-mobile"},
+                    ],
+                },
+            )
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data["received"]["memories"], 1)
+            self.assertEqual(data["received"]["blocked_secrets"], 1)
+            self.assertEqual(data["received"]["events"], 1)
+            self.assertEqual(data["received"]["mobile_tasks"], 1)
+            self.assertEqual(len(data["running_tasks"]), 1)
+            self.assertEqual(len(data["completed_tasks"]), 1)
+            self.assertTrue(any(a["title"] == "Reunião matinal" for a in data["agenda"]))
+            self.assertTrue(any(m["key"] == "cafe" for m in data["pc_memories"]))
+
+    def test_voice_id_api_enroll_verify_toggle_and_delete(self):
+        import io
+        import math
+        import wave
+        import numpy as np
+        from core import voice_id
+
+        tmp = Path(self._tmp.name) / "voiceid"
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key}
+
+        def _wav(f0: float) -> bytes:
+            t = np.arange(16000, dtype=np.float32) / 16000.0
+            sig = 0.4 * np.sin(2 * math.pi * f0 * t) * (0.55 + 0.45 * np.sin(2 * math.pi * 3.0 * t))
+            pcm = np.clip(sig * 32767.0, -32768, 32767).astype("<i2").tobytes()
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(pcm)
+            return buf.getvalue()
+
+        with mock.patch.object(voice_id, "VOICEID_DIR", tmp), \
+             mock.patch.object(voice_id, "PRINT_FILE", tmp / "owner.npy"), \
+             mock.patch.object(voice_id, "META_FILE", tmp / "meta.json"), \
+             mock.patch.object(voice_id, "MODEL_FILE", tmp / "missing.onnx"):
+            st = self.client.get("/api/phone/voice-id/status", headers=headers)
+            self.assertEqual(st.status_code, 200)
+            self.assertFalse(st.json()["enrolled"])
+
+            en = self.client.post(
+                "/api/phone/voice-id/enroll",
+                headers=headers,
+                files={"file": ("owner.wav", _wav(140.0), "audio/wav")},
+            )
+            self.assertEqual(en.status_code, 200)
+            self.assertTrue(en.json()["enrolled"])
+            self.assertTrue(en.json()["enabled"])
+
+            vf = self.client.post(
+                "/api/phone/voice-id/verify",
+                headers=headers,
+                files={"file": ("check.wav", _wav(140.0), "audio/wav")},
+            )
+            self.assertEqual(vf.status_code, 200)
+            self.assertTrue(vf.json()["verified"])
+
+            tg = self.client.post("/api/phone/voice-id/toggle", headers=headers, json={"enabled": False})
+            self.assertEqual(tg.status_code, 200)
+            self.assertFalse(tg.json()["enabled"])
+
+            dl = self.client.delete("/api/phone/voice-id", headers=headers)
+            self.assertEqual(dl.status_code, 200)
+            self.assertFalse(dl.json()["enrolled"])
+
     def test_phone_command_rejects_evil_relayed_origin(self):
         key = phone_link.pair()
         resp = self.client.post(

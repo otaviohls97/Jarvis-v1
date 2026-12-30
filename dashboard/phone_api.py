@@ -26,6 +26,8 @@ _state_lock = threading.RLock()
 
 ROUTINES_FILE: Path = memory_dir() / "phone_routines.json"
 TAUGHT_FILE: Path = memory_dir() / "phone_taught.json"
+MOBILE_EVENTS_FILE: Path = memory_dir() / "phone_events.json"
+MOBILE_TASKS_FILE: Path = memory_dir() / "phone_mobile_tasks.json"
 
 _SECRET_PATTERNS = (
     re.compile(r"\b(?:sk|pk|AIza|ghp|gho|xoxb|xoxp)[-_A-Za-z0-9]{12,}\b"),
@@ -231,6 +233,7 @@ def build_phone_router(
 
     for route, filename, media_type, no_cache in (
         ("/phone.css", "phone.css", "text/css", True),
+        ("/phone_agent.js", "phone_agent.js", "application/javascript", True),
         ("/phone.js", "phone.js", "application/javascript", True),
         ("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json", False),
         ("/sw.js", "sw.js", "application/javascript", True),
@@ -575,6 +578,223 @@ def build_phone_router(
             "ok": True,
             "current": code,
             "name": speech_languages.name(code, ui=code),
+        })
+
+    # ── Voice ID (local biometrics stored only on PC) ─────────────────────────
+
+    @router.get("/api/phone/voice-id/status")
+    async def phone_voice_id_status(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import voice_id
+
+        return JSONResponse({"ok": True, **voice_id.status()})
+
+    @router.post("/api/phone/voice-id/toggle")
+    async def phone_voice_id_toggle(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import voice_id
+
+        return JSONResponse({"ok": True, **voice_id.set_enabled(bool(body.get("enabled")))})
+
+    @router.delete("/api/phone/voice-id")
+    async def phone_voice_id_delete(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        from core import voice_id
+
+        removed = voice_id.forget()
+        return JSONResponse({"ok": True, "removed": removed, **voice_id.status()})
+
+    if upload_ok:
+        @router.post("/api/phone/voice-id/enroll")
+        async def phone_voice_id_enroll(req: Request, file: Any = upload_file_default):
+            if not _phone_auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if not _origin_ok(req):
+                return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+            from core import voice_id
+
+            raw = await file.read()
+            if not raw:
+                return JSONResponse({"ok": False, "error": "Empty audio"}, status_code=400)
+            if len(raw) > 10 * 1024 * 1024:
+                return JSONResponse({"ok": False, "error": "Audio too large (max 10 MB)"}, status_code=413)
+            form = await req.form()
+            owner_name = str(form.get("owner_name") or "owner").strip()
+            reset = str(form.get("reset") or "").lower() in ("1", "true", "yes")
+            try:
+                audio = voice_id.audio_from_bytes(raw)
+                st = voice_id.enroll(audio, owner_name=owner_name, reset=reset)
+                return JSONResponse({"ok": True, **st})
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        @router.post("/api/phone/voice-id/verify")
+        async def phone_voice_id_verify(req: Request, file: Any = upload_file_default):
+            if not _phone_auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            if not _origin_ok(req):
+                return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+            from core import voice_id
+
+            raw = await file.read()
+            if not raw:
+                return JSONResponse({"ok": False, "error": "Empty audio"}, status_code=400)
+            try:
+                audio = voice_id.audio_from_bytes(raw)
+                return JSONResponse({"ok": True, **voice_id.verify(audio)})
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    # ── Bidirectional Memory / Agenda / Tasks Sync (PC <-> Mobile Agent) ──────
+
+    @router.post("/api/phone/sync")
+    async def phone_sync_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+
+        from core import voice_id
+        from memory import memory_manager
+
+        saved_memories = 0
+        blocked_secrets = 0
+        incoming_memories = body.get("memories") or []
+        if isinstance(incoming_memories, list):
+            for entry in incoming_memories[:100]:
+                if not isinstance(entry, dict):
+                    continue
+                k = str(entry.get("key") or "").strip()
+                v = str(entry.get("value") or "").strip()
+                cat = str(entry.get("category") or "notes").strip().lower()
+                if not k or not v:
+                    continue
+                if _contains_sensitive_secret(f"{k} {v}"):
+                    blocked_secrets += 1
+                    continue
+                memory_manager.remember(k, v, category=cat)
+                saved_memories += 1
+
+        # Store mobile daily events on PC so Jarvis knows everything done during the day
+        incoming_events = body.get("events") or []
+        saved_events = 0
+        if isinstance(incoming_events, list) and incoming_events:
+            existing_events = _read_list_file(MOBILE_EVENTS_FILE)
+            seen_ids = {str(e.get("id")) for e in existing_events if e.get("id")}
+            for ev in incoming_events[:200]:
+                if not isinstance(ev, dict):
+                    continue
+                ev_text = str(ev.get("text") or "").strip()
+                if not ev_text or _contains_sensitive_secret(ev_text):
+                    continue
+                ev_id = str(ev.get("id") or f"ev_{secrets.token_hex(4)}")
+                if ev_id in seen_ids:
+                    continue
+                seen_ids.add(ev_id)
+                existing_events.insert(0, {
+                    "id": ev_id,
+                    "text": ev_text[:280],
+                    "source": str(ev.get("source") or "mobile-agent"),
+                    "timestamp": str(ev.get("timestamp") or dt.datetime.now().isoformat(timespec="seconds")),
+                })
+                saved_events += 1
+            if saved_events:
+                existing_events = existing_events[:300]
+                _write_list_file(MOBILE_EVENTS_FILE, existing_events)
+                today_key = f"mobile_day_{dt.date.today().isoformat()}"
+                latest_summary = " | ".join(e["text"] for e in existing_events[:5])[:360]
+                if latest_summary:
+                    memory_manager.remember(today_key, latest_summary, category="notes")
+
+        # Store mobile agent tasks on PC (running & completed)
+        incoming_tasks = body.get("mobile_tasks") or []
+        saved_mobile_tasks = 0
+        if isinstance(incoming_tasks, list) and incoming_tasks:
+            existing_mt = {
+                str(t.get("id")): t
+                for t in _read_list_file(MOBILE_TASKS_FILE)
+                if isinstance(t, dict) and t.get("id")
+            }
+            for mt in incoming_tasks[:150]:
+                if not isinstance(mt, dict):
+                    continue
+                tid = str(mt.get("id") or "").strip() or f"mt_{secrets.token_hex(4)}"
+                title = str(mt.get("title") or "").strip()
+                if not title or _contains_sensitive_secret(title):
+                    continue
+                existing_mt[tid] = {
+                    "id": tid,
+                    "title": title[:200],
+                    "status": str(mt.get("status") or "completed"),
+                    "agent": str(mt.get("agent") or "gemma-mobile"),
+                    "updated": str(mt.get("updated") or dt.datetime.now().isoformat(timespec="seconds")),
+                }
+                saved_mobile_tasks += 1
+            merged_mt = sorted(
+                existing_mt.values(),
+                key=lambda x: str(x.get("updated") or ""),
+                reverse=True,
+            )[:200]
+            _write_list_file(MOBILE_TASKS_FILE, merged_mt)
+
+        # Build PC -> Mobile snapshot: agenda, running tasks, completed tasks, PC memories
+        all_tasks = _list_tasks(50)
+        running_tasks = [t for t in all_tasks if t["status"].lower() in ("queued", "running", "pending", "in_progress")]
+        completed_tasks = [t for t in all_tasks if t["status"].lower() in ("completed", "done", "succeeded", "finished", "failed")]
+        routines = _read_list_file(ROUTINES_FILE)
+        pc_memories = _memory_items()
+        agenda_items = [
+            {
+                "id": f"rt:{r.get('id', '')}",
+                "title": str(r.get("name") or ""),
+                "trigger": str(r.get("trigger") or ""),
+                "type": "routine",
+            }
+            for r in routines[:20]
+        ] + [
+            {
+                "id": f"mem:{m['category']}:{m['key']}",
+                "title": f"{m['key']}: {m['value']}",
+                "type": "memory_note",
+                "updated": m["updated"],
+            }
+            for m in pc_memories
+            if any(w in f"{m['key']} {m['value']}".lower() for w in ("agenda", "reuni", "lembre", "hoje", "amanh", "horário", "compromisso"))
+        ][:25]
+
+        return JSONResponse({
+            "ok": True,
+            "synced_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "received": {
+                "memories": saved_memories,
+                "events": saved_events,
+                "mobile_tasks": saved_mobile_tasks,
+                "blocked_secrets": blocked_secrets,
+            },
+            "pc_memories": pc_memories[:120],
+            "agenda": agenda_items,
+            "running_tasks": running_tasks,
+            "completed_tasks": completed_tasks[:30],
+            "routines": routines[:30],
+            "voice_id": {
+                "enabled": voice_id.is_enabled(),
+                "enrolled": voice_id.status()["enrolled"],
+                "samples": voice_id.status()["samples"],
+                "backend": voice_id.backend_name(),
+            },
         })
 
     # ── Morning brief & background tasks ──────────────────────────────────────
