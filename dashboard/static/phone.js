@@ -84,6 +84,8 @@
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = prefs.lang || 'pt-BR';
+      u.rate = 0.96;
+      u.pitch = 0.88;
       const orb = $('core-btn');
       u.onstart = () => orb && orb.classList.add('speaking');
       u.onend = () => orb && orb.classList.remove('speaking');
@@ -260,6 +262,7 @@
     if ((!pcOnline || !phoneKey) && geminiKey && navigator.onLine && window.JarvisGeminiLive) {
       $('core-hint').textContent = 'Conectando ao Gemini Live (áudio bidirecional)…';
       const ok = await window.JarvisGeminiLive.start(geminiKey, {
+        voiceName: prefs.voiceName || 'Charon',
         onState(st) {
           if (st === 'listening') {
             listening = true;
@@ -921,6 +924,13 @@
 
   // Settings
   $('pref-lang').value = (prefs.lang || 'pt').split('-')[0].toLowerCase();
+  if ($('pref-voice')) {
+    $('pref-voice').value = prefs.voiceName || 'Charon';
+    $('pref-voice').onchange = (e) => {
+      prefs.voiceName = e.target.value || 'Charon';
+      savePrefs();
+    };
+  }
   $('pref-autospeak').checked = !!prefs.autoSpeak;
   $('pref-handsfree').checked = !!prefs.handsFree;
   $('pref-lang').onchange = async (e) => {

@@ -189,6 +189,8 @@
     }
     return (
       'Você é o Jarvis, assistente pessoal por voz rodando diretamente no celular. ' +
+      'Adote uma postura calma, serena, educada, refinada e extremamente competente — ' +
+      'semelhante ao Jarvis dos filmes do Homem de Ferro. ' +
       'Responda sempre de forma natural, concisa e objetiva em português do Brasil. ' +
       'Use as ferramentas disponíveis quando o usuário pedir para abrir apps, ajustar volume, ' +
       'ligar/desligar lanterna, verificar bateria, criar alarme, discar ou salvar memórias.' +
@@ -250,11 +252,19 @@
       let resolved = false;
       ws.onopen = async () => {
         active = true;
+        const voiceName = callbacks.voiceName || 'Charon';
         ws.send(JSON.stringify({
           setup: {
             model,
             generationConfig: {
               responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName,
+                  },
+                },
+              },
             },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
