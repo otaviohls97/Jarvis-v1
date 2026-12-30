@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>JARVIS Companion</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% 0%, #10172b 0%, #07090f 62%);
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px 18px;
+    }
+    .card {
+      width: 100%; max-width: 400px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-radius: 22px; padding: 26px 20px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .orb {
+      width: 68px; height: 68px; margin: 0 auto 4px; border-radius: 50%;
+      border: 2px solid #6366f1;
+      background: radial-gradient(circle at 45% 35%, #38bdf8, #6366f1 45%, #07090f 85%);
+      box-shadow: 0 0 28px rgba(99, 102, 241, 0.45);
+    }
+    h1 { text-align: center; font-size: 18px; letter-spacing: 3px; }
+    h1 em { color: #6366f1; font-style: normal; }
+    p { font-size: 13px; color: #8c9ab0; text-align: center; line-height: 1.5; }
+    label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin-bottom: -8px; }
+    input {
+      width: 100%; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(0, 0, 0, 0.35); color: #e2e8f0; font-size: 14px; outline: none;
+    }
+    input:focus { border-color: #6366f1; }
+    button {
+      width: 100%; padding: 13px 16px; border: none; border-radius: 12px;
+      background: linear-gradient(135deg, #6366f1, #38bdf8);
+      color: #05070e; font-size: 14px; font-weight: 800; cursor: pointer;
+    }
+    .hint { font-size: 11px; color: #64748b; text-align: left; line-height: 1.45; }
+    code { color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="orb"></div>
+    <h1>J<em>A</em>RVIS</h1>
+    <p>Toda a memória, histórico, rotinas e IA ficam <strong>no seu computador</strong>. Conecte ao servidor JARVIS:</p>
+
+    <label for="url">Endereço do PC (Tailscale / Cloudflare / LAN)</label>
+    <input id="url" type="url" placeholder="https://meu-pc.tailnet.ts.net" autocomplete="off">
+
+    <label for="key">Chave de pareamento (opcional na 2ª vez)</label>
+    <input id="key" type="password" placeholder="Cole a chave gerada no PC" autocomplete="off">
+
+    <button id="go">CONECTAR AO JARVIS</button>
+
+    <div class="hint">
+      No PC, rode:<br>
+      <code>python -m core.phone_link pair --tailscale --port 8000</code><br>
+      ou sem Tailscale:<br>
+      <code>python -m core.phone_link pair --cloudflared --port 8000</code>
+    </div>
+  </div>
+  <script>
+    const urlInput = document.getElementById('url');
+    const keyInput = document.getElementById('key');
+    if (window.JarvisAndroid && window.JarvisAndroid.getSavedUrl) {
+      urlInput.value = window.JarvisAndroid.getSavedUrl() || '';
+    }
+    document.getElementById('go').onclick = () => {
+      const u = urlInput.value.trim();
+      const k = keyInput.value.trim();
+      if (!u) { urlInput.focus(); return; }
+      if (window.JarvisAndroid && window.JarvisAndroid.connect) {
+        window.JarvisAndroid.connect(u, k);
+      } else {
+        const clean = u.replace(/\/+$/, '') + '/phone' + (k ? '#key=' + encodeURIComponent(k) : '');
+        window.location.href = clean;
+      }
+    };
+  </script>
+</body>
+</html>

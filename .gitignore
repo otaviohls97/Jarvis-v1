@@ -66,3 +66,4 @@ downloads/
 screenshots/
 .pytest_cache/
 .ruff_cache/
+android_app/build/
