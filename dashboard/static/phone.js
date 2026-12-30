@@ -814,10 +814,15 @@
     if (geminiKey) {
       maybeAutoInstallGemma();
     }
+    if (window.JarvisHeadlines && typeof window.JarvisHeadlines.runSessionBriefing === 'function') {
+      window.__jarvisApi = api;
+      window.JarvisHeadlines.runSessionBriefing(ok && phoneKey ? api : null, addMsg, speakText, false).catch(() => {});
+    }
     if (syncTimer) clearInterval(syncTimer);
     syncTimer = setInterval(() => {
       if (phoneKey && pcOnline && window.JarvisMobileAgent && window.JarvisMobileAgent.getConfig().autoSync) {
         runSync(false);
+        if (window.JarvisHeadlines) window.JarvisHeadlines.syncAndGetLocation(api).catch(() => {});
       }
     }, 60000);
     if (reconnectTimer) clearInterval(reconnectTimer);

@@ -236,6 +236,7 @@ def build_phone_router(
         ("/phone_agent.js", "phone_agent.js", "application/javascript", True),
         ("/phone_live.js", "phone_live.js", "application/javascript", True),
         ("/phone_mindmap.js", "phone_mindmap.js", "application/javascript", True),
+        ("/phone_headlines.js", "phone_headlines.js", "application/javascript", True),
         ("/phone.js", "phone.js", "application/javascript", True),
         ("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json", False),
         ("/sw.js", "sw.js", "application/javascript", True),
@@ -593,6 +594,209 @@ def build_phone_router(
             "summary": summary,
             "learned": learned,
         })
+
+    # ── GPS Location Tracking (Creator can view Companion GPS) ────────────────
+
+    LOCATIONS_FILE: Path = memory_dir() / "device_locations.json"
+    _headlines_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def _read_locations() -> dict[str, dict[str, Any]]:
+        with _state_lock:
+            if not LOCATIONS_FILE.exists():
+                return {}
+            try:
+                data = json.loads(LOCATIONS_FILE.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                return {}
+
+    def _write_locations(locs: dict[str, dict[str, Any]]) -> None:
+        with _state_lock:
+            LOCATIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = LOCATIONS_FILE.with_name(LOCATIONS_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(locs, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(LOCATIONS_FILE)
+
+    def _reverse_geocode_city(lat: float, lon: float) -> tuple[str, str, str]:
+        import urllib.request
+
+        try:
+            url = (
+                f"https://nominatim.openstreetmap.org/reverse?format=jsonv2"
+                f"&lat={lat:.6f}&lon={lon:.6f}&accept-language=pt-BR"
+            )
+            r = urllib.request.Request(url, headers={"User-Agent": "Jarvis/1.0"})
+            with urllib.request.urlopen(r, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            addr = data.get("address") if isinstance(data.get("address"), dict) else {}
+            city = str(
+                addr.get("city") or addr.get("town") or addr.get("municipality")
+                or addr.get("village") or addr.get("county") or ""
+            ).strip()
+            state = str(addr.get("state") or "").strip()
+            country = str(addr.get("country") or "").strip()
+            return city, state, country
+        except Exception:
+            return "", "", ""
+
+    @router.post("/api/phone/location")
+    async def phone_location_set(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        try:
+            lat = float(body["lat"])
+            lon = float(body["lon"])
+        except (KeyError, TypeError, ValueError):
+            return JSONResponse({"ok": False, "error": "lat and lon are required"}, status_code=400)
+
+        device_id = str(body.get("device_id") or _client_id(req)).strip()[:80]
+        app_type = str(body.get("app_type") or "companion").strip().lower()
+        if app_type not in ("creator", "companion", "pc"):
+            app_type = "companion"
+        user_name = str(body.get("user_name") or "").strip()[:80]
+        city = str(body.get("city") or "").strip()[:100]
+        state = str(body.get("state") or "").strip()[:80]
+        country = str(body.get("country") or "").strip()[:80]
+        accuracy = float(body.get("accuracy") or 0.0)
+
+        if not city:
+            g_city, g_state, g_country = await asyncio.to_thread(_reverse_geocode_city, lat, lon)
+            city = city or g_city
+            state = state or g_state
+            country = country or g_country
+
+        record = {
+            "device_id": device_id,
+            "app_type": app_type,
+            "user_name": user_name,
+            "lat": round(lat, 6),
+            "lon": round(lon, 6),
+            "city": city,
+            "state": state,
+            "country": country,
+            "accuracy": round(accuracy, 1),
+            "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        }
+        locs = _read_locations()
+        locs[device_id] = record
+        _write_locations(locs)
+        return JSONResponse({"ok": True, "location": record})
+
+    @router.get("/api/phone/location")
+    async def phone_location_get(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        locs = _read_locations()
+        cid = _client_id(req)
+        rec = locs.get(cid)
+        if not rec and locs:
+            rec = sorted(locs.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)[0]
+        return JSONResponse({"ok": True, "location": rec or None})
+
+    @router.get("/api/creator/locations")
+    async def creator_locations_get(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        locs = list(_read_locations().values())
+        locs.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+        companions = [loc for loc in locs if loc.get("app_type") == "companion"]
+        creators = [loc for loc in locs if loc.get("app_type") == "creator"]
+        return JSONResponse({
+            "ok": True,
+            "locations": locs,
+            "companions": companions,
+            "creators": creators,
+            "count": len(locs),
+        })
+
+    # ── Session Headlines Briefing (10 headlines: 2x5 categories) ─────────────
+
+    def _fetch_rss_headlines(query: str, limit: int = 2) -> list[dict[str, str]]:
+        import urllib.parse
+        import urllib.request
+        import xml.etree.ElementTree as ET
+
+        url = (
+            "https://news.google.com/rss/search?q="
+            + urllib.parse.quote_plus(query)
+            + "&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+        )
+        items: list[dict[str, str]] = []
+        try:
+            r = urllib.request.Request(url, headers={"User-Agent": "Jarvis/1.0"})
+            with urllib.request.urlopen(r, timeout=8) as resp:
+                raw = resp.read()
+            root = ET.fromstring(raw)
+            for node in root.findall(".//item")[:limit]:
+                title = (node.findtext("title") or "").strip()
+                link = (node.findtext("link") or "").strip()
+                pub = (node.findtext("pubDate") or "").strip()
+                src_el = node.find("source")
+                source = (src_el.text or "").strip() if src_el is not None else ""
+                if title:
+                    items.append({
+                        "title": title[:220],
+                        "source": source[:80],
+                        "link": link,
+                        "pubDate": pub,
+                    })
+        except Exception:
+            pass
+        return items
+
+    @router.get("/api/phone/headlines")
+    async def phone_headlines_get(req: Request, city: str = ""):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        target_city = (city or "").strip()
+        if not target_city:
+            locs = _read_locations()
+            cid = _client_id(req)
+            rec = locs.get(cid)
+            if not rec and locs:
+                rec = sorted(locs.values(), key=lambda x: str(x.get("updated_at") or ""), reverse=True)[0]
+            target_city = str((rec or {}).get("city") or "Brasil").strip()
+
+        cache_key = target_city.lower()
+        now = time.time()
+        cached = _headlines_cache.get(cache_key)
+        if cached and (now - cached[0]) < 300.0:
+            return JSONResponse(cached[1])
+
+        specs = [
+            ("economia_mundial", "Economia Mundial", "economia mundial mercado financeiro global"),
+            ("economia_brasil", "Economia no Brasil", "economia Brasil dólar inflação Selic"),
+            ("ciencia_tech", "Ciência e Tecnologia", "ciência tecnologia inovação Brasil mundo"),
+            ("relacoes_internacionais", "Relações Internacionais", "relações internacionais geopolítica diplomacia"),
+            ("local", f"Notícias de {target_city}", f"{target_city} notícias hoje"),
+        ]
+
+        results = await asyncio.gather(*[
+            asyncio.to_thread(_fetch_rss_headlines, q, 2) for _, _, q in specs
+        ])
+        categories = []
+        speech_parts = [f"Principais manchetes agora (local: {target_city}):"]
+        for (cid_key, label, _q), items in zip(specs, results):
+            categories.append({"id": cid_key, "label": label, "items": items})
+            if items:
+                titles = "; ".join(it["title"].split(" - ")[0] for it in items)
+                speech_parts.append(f"{label}: {titles}.")
+
+        payload = {
+            "ok": True,
+            "city": target_city,
+            "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+            "categories": categories,
+            "total": sum(len(c["items"]) for c in categories),
+            "speech_summary": " ".join(speech_parts),
+        }
+        _headlines_cache[cache_key] = (now, payload)
+        return JSONResponse(payload)
 
     # ── Routines (stored on Jarvis PC) ────────────────────────────────────────
 

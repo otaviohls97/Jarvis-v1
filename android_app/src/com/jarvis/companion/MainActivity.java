@@ -224,6 +224,8 @@ public class MainActivity extends Activity {
         wanted.add(Manifest.permission.CAMERA);
         wanted.add(Manifest.permission.RECORD_AUDIO);
         wanted.add(Manifest.permission.READ_CALENDAR);
+        wanted.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         if (Build.VERSION.SDK_INT >= 33) {
             wanted.add("android.permission.POST_NOTIFICATIONS");
         }
@@ -1207,6 +1209,52 @@ public class MainActivity extends Activity {
         public boolean pressHomeNav() {
             JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
             return svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        }
+
+        @JavascriptInterface
+        public String getGpsLocation() {
+            try {
+                boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (!fine && !coarse) return "{\"ok\":false,\"error\":\"permission_denied\"}";
+                android.location.LocationManager lm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
+                if (lm == null) return "{\"ok\":false,\"error\":\"no_location_manager\"}";
+                android.location.Location best = null;
+                for (String prov : new String[]{
+                        android.location.LocationManager.GPS_PROVIDER,
+                        android.location.LocationManager.NETWORK_PROVIDER,
+                        android.location.LocationManager.PASSIVE_PROVIDER}) {
+                    try {
+                        android.location.Location l = lm.getLastKnownLocation(prov);
+                        if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+                    } catch (Exception ignored) {}
+                }
+                if (best == null) return "{\"ok\":false,\"error\":\"no_fix\"}";
+                JSONObject o = new JSONObject();
+                o.put("ok", true);
+                o.put("lat", best.getLatitude());
+                o.put("lon", best.getLongitude());
+                o.put("accuracy", best.getAccuracy());
+                String city = "";
+                String state = "";
+                String country = "";
+                try {
+                    android.location.Geocoder geo = new android.location.Geocoder(MainActivity.this, new Locale("pt", "BR"));
+                    List<android.location.Address> list = geo.getFromLocation(best.getLatitude(), best.getLongitude(), 1);
+                    if (list != null && !list.isEmpty()) {
+                        android.location.Address a = list.get(0);
+                        city = a.getLocality() != null ? a.getLocality() : (a.getSubAdminArea() != null ? a.getSubAdminArea() : "");
+                        state = a.getAdminArea() != null ? a.getAdminArea() : "";
+                        country = a.getCountryName() != null ? a.getCountryName() : "";
+                    }
+                } catch (Exception ignored) {}
+                o.put("city", city);
+                o.put("state", state);
+                o.put("country", country);
+                return o.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"gps_error\"}";
+            }
         }
     }
 

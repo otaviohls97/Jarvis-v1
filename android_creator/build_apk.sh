@@ -16,10 +16,11 @@ rm -rf "$WORK"
 mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/compiled" "$WORK/apk" "$WORK/assets"
 STATIC="$ROOT/../dashboard/static"
 if [ -d "$STATIC" ]; then
-  cp "$STATIC/phone.css" "$STATIC/phone_agent.js" "$STATIC/phone_mindmap.js" "$STATIC/phone_live.js" "$STATIC/phone.js" "$STATIC/icon.svg" "$WORK/assets/"
+  cp "$STATIC/phone.css" "$STATIC/phone_agent.js" "$STATIC/phone_mindmap.js" "$STATIC/phone_headlines.js" "$STATIC/phone_live.js" "$STATIC/phone.js" "$STATIC/icon.svg" "$WORK/assets/"
   sed -e 's|href="/phone.css"|href="phone.css"|g' \
       -e 's|src="/phone_agent.js"|src="phone_agent.js"|g' \
       -e 's|src="/phone_mindmap.js"|src="phone_mindmap.js"|g' \
+      -e 's|src="/phone_headlines.js"|src="phone_headlines.js"|g' \
       -e 's|src="/phone_live.js"|src="phone_live.js"|g' \
       -e 's|src="/phone.js"|src="phone.js"|g' \
       -e 's|href="/icon.svg"|href="icon.svg"|g' \

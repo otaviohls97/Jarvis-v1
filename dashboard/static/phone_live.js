@@ -170,6 +170,16 @@
             required: ['query'],
           },
         },
+        {
+          name: 'get_location',
+          description: 'Obter a localização GPS atual do aparelho (cidade, estado, coordenadas). No Jarvis Creator, também consulta a localização GPS do Jarvis Companion.',
+          parameters: { type: 'OBJECT', properties: { include_companion: { type: 'BOOLEAN' } } },
+        },
+        {
+          name: 'get_headlines',
+          description: 'Obter as 10 principais manchetes do momento: 2 economia mundial, 2 economia Brasil, 2 ciência e tecnologia, 2 relações internacionais e 2 da cidade atual (GPS).',
+          parameters: { type: 'OBJECT', properties: { city: { type: 'STRING' } } },
+        },
       ],
     }];
   }
@@ -177,6 +187,20 @@
   async function executeLocalTool(name, args) {
     const a = args || {};
     const bridge = window.JarvisAndroid;
+    if (name === 'get_location') {
+      if (!window.JarvisHeadlines) return 'Módulo de GPS indisponível.';
+      const own = await window.JarvisHeadlines.syncAndGetLocation(null);
+      if (window.JARVIS_CREATOR_MODE && a.include_companion !== false && typeof window.__jarvisApi === 'function') {
+        const comp = await window.JarvisHeadlines.getCompanionLocations(window.__jarvisApi);
+        return JSON.stringify({ own, companion_devices: comp.companions || [] });
+      }
+      return JSON.stringify(own || { ok: false, error: 'GPS ainda não disponível.' });
+    }
+    if (name === 'get_headlines') {
+      if (!window.JarvisHeadlines) return 'Módulo de manchetes indisponível.';
+      const data = await window.JarvisHeadlines.fetchHeadlines(null, String(a.city || ''));
+      return window.JarvisHeadlines.formatBriefingText(data);
+    }
     if (name === 'web_search') {
       const q = String(a.query || '').trim();
       if (!q) return 'Informe o que deseja pesquisar.';
