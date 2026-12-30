@@ -239,8 +239,8 @@ class LocalAgentsPanel(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         self._team_backend = QComboBox()
-        self._team_backend.addItem("LangGraph: JARVIS task agents", "langgraph_team")
-        self._team_backend.addItem("CrewAI: restricted agents", "crewai_team")
+        self._team_backend.addItem("Jarvis Team: paralelo + supervisor (Python puro)", "team_runner")
+        self._team_backend.addItem("Jarvis Team: sequencial + supervisor (Python puro)", "crewai_team")
         layout.addWidget(self._team_backend)
         self._team_task = QPlainTextEdit()
         self._team_task.setPlaceholderText("Project or question (up to 4000 characters)")
@@ -249,12 +249,9 @@ class LocalAgentsPanel(QWidget):
         self._team_agents = QLineEdit("secretary, researcher")
         layout.addWidget(self._team_agents)
         notice = QLabel("Choose 1–4 enabled profiles: secretary, sales, market, marketing, "
-                        "media, researcher. The enabled supervisor combines their completed reports. "
-                        "LangGraph agents can use their permitted tools. CrewAI can request approved "
-                        "Postiz posts, OpenClaw texts and HotClip exports and can read shared and "
-                        "their own agent memory. Reports can carry information to later roles. "
-                        "CrewAI metrics are local; its external telemetry is off. "
-                        "Configured models and web tools may send data externally.")
+                        "media, researcher. The built-in pure-Python orchestrator coordinates "
+                        "the specialists and the enabled supervisor without external frameworks "
+                        "or telemetry. All model calls respect providers/, RBAC levels and BYOK keys.")
         notice.setWordWrap(True)
         layout.addWidget(notice)
         layout.addWidget(self._button("START TEAM", self._run_team, "primary"))
@@ -284,10 +281,11 @@ class LocalAgentsPanel(QWidget):
 
         def work():
             try:
-                from actions import crewai_team, gpt_researcher, hotclip, langgraph_team, moneyprinter, trading_agents
+                from actions import crewai_team, gpt_researcher, hotclip, langgraph_team, moneyprinter, team_runner, trading_agents
                 modules = {
                     "gpt_researcher": gpt_researcher,
                     "hotclip": hotclip,
+                    "team_runner": team_runner,
                     "langgraph_team": langgraph_team,
                     "crewai_team": crewai_team,
                     "moneyprinter": moneyprinter,

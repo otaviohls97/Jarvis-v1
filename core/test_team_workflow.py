@@ -1,17 +1,12 @@
-import os
+"""Tests for core.team_workflow pure-Python execution against FakeEngine and TaskEngine."""
+from __future__ import annotations
+
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from core import agent_controls, team_workflow
-
-try:
-    import langgraph.graph  # noqa: F401
-except ImportError:
-    HAS_LANGGRAPH = False
-else:
-    HAS_LANGGRAPH = True
 
 
 class FakeEngine:
@@ -44,8 +39,7 @@ class TeamWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             team_workflow.validate(self.engine, "Task", ["secretary", "secretary"])
 
-    @unittest.skipUnless(HAS_LANGGRAPH, "LangGraph not installed")
-    def test_graph_uses_real_agent_reports_for_supervisor(self):
+    def test_workflow_uses_real_agent_reports_for_supervisor(self):
         messages = []
         result = team_workflow.execute(self.engine, "Plan", ["secretary", "sales"], messages.append)
         self.assertEqual([item[0] for item in self.engine.started],
@@ -56,48 +50,40 @@ class TeamWorkflowTests(unittest.TestCase):
         self.assertEqual(result["result"], "Report from supervisor")
         self.assertEqual(len(messages), 3)
 
-    @unittest.skipUnless(HAS_LANGGRAPH, "LangGraph not installed")
     def test_failure_does_not_start_supervisor(self):
         original_start = self.engine.start
+
         def failed(task, agent, deliver, origin):
             task_doc = original_start(task, agent, deliver, origin)
             self.engine.state[task_doc["id"]]["status"] = "failed"
             return task_doc
+
         self.engine.start = failed
         result = team_workflow.execute(self.engine, "Plan", ["sales"], lambda _: None)
         self.assertIn("failed", result["error"])
         self.assertEqual([item[0] for item in self.engine.started], ["sales"])
 
-    @unittest.skipUnless(HAS_LANGGRAPH, "LangGraph not installed")
     def test_partial_submission_reports_existing_tasks(self):
         original_start = self.engine.start
+
         def broken(task, agent, deliver, origin):
             if agent == "sales":
                 raise ValueError("disabled")
             return original_start(task, agent, deliver, origin)
+
         self.engine.start = broken
         result = team_workflow.execute(self.engine, "Plan", ["secretary", "sales"], lambda _: None)
         self.assertIn("Previously started tasks continue", result["error"])
         self.assertEqual(result["ids"], {"secretary": "t0"})
 
-    @unittest.skipUnless(HAS_LANGGRAPH, "LangGraph not installed")
-    def test_graph_disables_tracing_even_if_environment_enables_it(self):
-        from langsmith import get_tracing_context
-        original_start = self.engine.start
-        def verify(task, agent, deliver, origin):
-            self.assertIs(get_tracing_context()["enabled"], False)
-            return original_start(task, agent, deliver, origin)
-        self.engine.start = verify
-        with patch.dict(os.environ, {"LANGSMITH_TRACING": "true"}):
-            team_workflow.execute(self.engine, "Plan", ["sales"], lambda _: None)
-
-    @unittest.skipUnless(HAS_LANGGRAPH, "LangGraph not installed")
-    def test_graph_runs_against_real_task_engine_and_persists_results(self):
+    def test_workflow_runs_against_real_task_engine_and_persists_results(self):
         from core.tasks.engine import TaskEngine
         root = Path(__file__).resolve().parent.parent
+
         def ask(system, turns, declarations):
             return {"text": "Supervisor result" if "[YOUR ROLE: Project supervisor]" in system else "Specialist result",
                     "calls": []}
+
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(team_workflow, "POLL_SECONDS", 0.02), \
              patch.object(agent_controls, "load_api_keys", return_value={}):

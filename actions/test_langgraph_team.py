@@ -22,7 +22,7 @@ class TeamActionTests(unittest.TestCase):
             self.assertIn("status=started", result)
             ensure.assert_called_once_with()
             validate.assert_called_once_with(engine, "Plan", ["sales"])
-            player.show_content.assert_called_once_with("LANGGRAPH TEAM", "Supervisor report:\n\nA report")
+            player.show_content.assert_called_once_with("MULTI-AGENT TEAM", "Supervisor report:\n\nA report")
             self.assertEqual(len(workers), 1)
 
     def test_invalid_input_never_starts_worker(self):

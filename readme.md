@@ -77,9 +77,10 @@ Conecte o celular ao **Jarvis** pela rede local ou pela internet, mantendo **tod
 ### 7. Agentes Especialistas, Multiagentes e Programação
 - **Perfis especialistas** (`agents/*.md`): `general`, `researcher`, `secretary`, `sales`, `market`, `marketing`, `media` e `supervisor`.
 - **Motor de tarefas em segundo plano** (`core/tasks/`, `actions/background_tasks.py`, `actions/background_monitor.py`): execução assíncrona com controles individuais por agente (`gui/agent_control_panel.py`).
-- **Orquestração multiagente**:
-  - **LangGraph** (`actions/langgraph_team.py`, `core/team_workflow.py`).
-  - **CrewAI isolado** (`actions/crewai_team.py`, `core/crewai_worker.py`), com telemetria externa desativada.
+- **Orquestração multiagente nativa em Python puro**:
+  - Centralizada em `core/team_workflow.py` (`asyncio`, `dataclasses`, `json`, `logging` — **zero** dependências externas como LangGraph ou CrewAI e **zero** telemetria).
+  - Ponto de entrada unificado em `actions/team_runner.py` (com aliases de compatibilidade em `actions/langgraph_team.py` e `actions/crewai_team.py`).
+  - Suporta modos **sequencial**, **paralelo** e **delegação controlada (handoff)** pelo supervisor, com limite de iterações (`max_iterations`), timeout por etapa, cancelamento limpo e respeito obrigatório ao `core/security_gate.py` (RBAC + BYOK) e à camada `providers/`.
 - **Apoio ao desenvolvimento** (`actions/code_helper.py`, `actions/dev_agent.py`, `core/python_coder.py`): geração, análise e execução controlada de código.
 
 ### 8. Integrações e Comunicação

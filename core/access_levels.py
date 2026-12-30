@@ -129,6 +129,7 @@ TOOL_ACCESS_MAP: dict[str, AccessLevel] = {
     "code_helper": AccessLevel.LEVEL_4,
     "dev_agent": AccessLevel.LEVEL_4,
     "python_coder": AccessLevel.LEVEL_4,
+    "team_runner": AccessLevel.LEVEL_4,
     "langgraph_team": AccessLevel.LEVEL_4,
     "crewai_team": AccessLevel.LEVEL_4,
     "n8n_workflow": AccessLevel.LEVEL_4,

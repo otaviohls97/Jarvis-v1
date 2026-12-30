@@ -1,43 +1,37 @@
-"""Start a restricted CrewAI team as a JARVIS background task."""
+"""Compatibility wrapper delegating to the pure-Python core/team_workflow.py."""
 from __future__ import annotations
 
-from importlib.util import find_spec
-
-from core import outcome
-from core.tasks import desktop
-from core.team_workflow import validate
+from actions.team_runner import run_team
 
 
 def crewai_team(parameters: dict, player=None) -> str:
-    args = parameters or {}
-    task, agents = args.get("task"), args.get("agents")
-    if find_spec("crewai") is None:
-        return outcome.failed("crewai_team", "CrewAI is not installed; run the JARVIS setup")
-    try:
-        engine = desktop.ensure()
-        validate(engine, task, agents)
-        item = engine.start(task.strip(), agent="general", origin="crewai_team",
-                            deliver="panel", extra={"crewai_agents": agents[:]})
-    except ValueError as exc:
-        return outcome.failed("crewai_team", str(exc))
-    return outcome.started("crewai_team", task_id=item["id"],
-                           note="CrewAI is running in a background task; check TASKS for its report.")
+    """Delegate legacy crewai_team calls to the built-in pure-Python orchestrator."""
+    return run_team(
+        parameters,
+        player=player,
+        tool_name="crewai_team",
+        panel_title="MULTI-AGENT TEAM",
+        default_mode="sequential",
+    )
 
 
 TOOL = {
     "name": "crewai_team",
-    "description": ("Run a CrewAI team with 1–4 enabled JARVIS profiles and a supervisor. "
-                    "It can request approved Postiz publication, OpenClaw messages, or HotClip "
-                    "exports through existing confirmation gates. It cannot run arbitrary code, "
-                    "browse the web or access shared memory. The model provider may receive "
-                    "the task and reports."),
-    "brief": "Run a restricted CrewAI team as a background task.",
+    "description": (
+        "Compatibility alias for team_runner: coordinate 1–4 enabled JARVIS agent profiles "
+        "using the built-in pure-Python orchestrator (sequential/parallel/supervisor) "
+        "without external CrewAI dependencies."
+    ),
+    "brief": "Run a sequential multi-agent team (built-in orchestrator).",
     "tier": "extra",
     "behavior": "NON_BLOCKING",
     "parameters": {
         "type": "OBJECT",
-        "properties": {"task": {"type": "STRING"},
-                       "agents": {"type": "ARRAY", "items": {"type": "STRING"}}},
+        "properties": {
+            "task": {"type": "STRING"},
+            "agents": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "mode": {"type": "STRING"},
+        },
         "required": ["task", "agents"],
     },
     "handler": crewai_team,
