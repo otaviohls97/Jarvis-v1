@@ -20,13 +20,23 @@
     <button class="icon-btn" id="cam-btn" title="Visão / Câmera" aria-label="Visão">📷</button>
   </header>
 
-  <!-- Pairing Screen -->
+  <!-- Login / Pairing Screen -->
   <section id="pair-view">
     <div class="pair-card">
-      <h1>CONECTAR AO JARVIS</h1>
-      <p>Toda a memória, histórico, rotinas e chaves de IA ficam <strong>exclusivamente no seu PC</strong>. Cole a chave exibida em <strong>Conexão Remota</strong> no computador ou abra o link QR.</p>
-      <input id="pair-key-input" class="input" type="password" placeholder="Chave de pareamento" autocomplete="off">
-      <button class="btn btn-primary" id="pair-save-btn">Conectar ao PC</button>
+      <h1>JARVIS</h1>
+      <p>Entre com sua <strong>API do Gemini Live</strong> para testar todas as funções no celular (memória, visão, rotinas, Voice ID e digital), ou conecte ao seu PC.</p>
+      <input id="gemini-login-input" class="input" type="password" placeholder="Cole sua gemini_api_key (Google AI Studio)" autocomplete="off">
+      <button class="btn btn-primary" id="gemini-login-btn">Entrar com Gemini Live</button>
+      <a class="btn btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="text-align:center;text-decoration:none;">
+        Obter chave gratuita no Google AI Studio ↗
+      </a>
+      <details style="margin-top:8px;">
+        <summary class="card-sub" style="cursor:pointer;">Ou conectar ao servidor do Jarvis (PC)</summary>
+        <div style="display:grid;gap:8px;margin-top:8px;">
+          <input id="pair-key-input" class="input" type="password" placeholder="Chave de pareamento do PC" autocomplete="off">
+          <button class="btn" id="pair-save-btn">Conectar ao PC</button>
+        </div>
+      </details>
       <p id="pair-error" class="err-text hidden"></p>
     </div>
   </section>

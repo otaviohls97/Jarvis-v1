@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final int REQ_PERMS = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
-    private static final String LAUNCHER_URL = "file:///android_asset/launcher.html";
+    private static final String LAUNCHER_URL = "file:///android_asset/phone.html";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;

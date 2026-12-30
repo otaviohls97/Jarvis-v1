@@ -512,6 +512,194 @@
     return blob;
   }
 
+  // ── Standalone on-device Voice ID (zero server required) ──────────────────
+  const LOCAL_VOICE_KEY = 'jarvis_local_voice_profiles_v1';
+  const LOCAL_ATTEMPTS_KEY = 'jarvis_local_voice_attempts_v1';
+  const LOCAL_ROUTINES_KEY = 'jarvis_local_routines_v1';
+  const LOCAL_VOICE_THRESHOLD = 0.88;
+
+  function loadLocalVoiceStore() {
+    try {
+      const d = JSON.parse(localStorage.getItem(LOCAL_VOICE_KEY) || 'null');
+      return d && typeof d === 'object' ? d : { enabled: false, users: {}, owner: null };
+    } catch (_) {
+      return { enabled: false, users: {}, owner: null };
+    }
+  }
+
+  function saveLocalVoiceStore(store) {
+    saveJson(LOCAL_VOICE_KEY, store);
+  }
+
+  async function extractVoiceEmbedding(wavBlob) {
+    const ab = await wavBlob.arrayBuffer();
+    const view = new DataView(ab);
+    const dataOffset = 44;
+    const sampleCount = Math.max(0, Math.floor((ab.byteLength - dataOffset) / 2));
+    if (sampleCount < 4000) throw new Error('Áudio muito curto. Fale por pelo menos 2 segundos.');
+    const bins = 24;
+    const vec = new Array(bins).fill(0);
+    const chunk = Math.max(1, Math.floor(sampleCount / bins));
+    let prev = 0;
+    for (let b = 0; b < bins; b++) {
+      let energy = 0;
+      let zcr = 0;
+      const start = b * chunk;
+      const end = Math.min(sampleCount, start + chunk);
+      for (let i = start; i < end; i++) {
+        const s = view.getInt16(dataOffset + i * 2, true) / 32768;
+        energy += s * s;
+        if ((s >= 0 && prev < 0) || (s < 0 && prev >= 0)) zcr += 1;
+        prev = s;
+      }
+      const n = Math.max(1, end - start);
+      const rms = Math.sqrt(energy / n);
+      vec[b] = rms * 0.7 + (zcr / n) * 0.3;
+    }
+    const norm = Math.sqrt(vec.reduce((a, v) => a + v * v, 0)) || 1;
+    return vec.map((v) => v / norm);
+  }
+
+  function cosineSim(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return 0;
+    let dot = 0;
+    let na = 0;
+    let nb = 0;
+    for (let i = 0; i < a.length; i++) {
+      dot += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    const d = Math.sqrt(na) * Math.sqrt(nb);
+    return d ? dot / d : 0;
+  }
+
+  async function enrollLocalVoice(name, level, wavBlob, pubPem) {
+    const emb = await extractVoiceEmbedding(wavBlob);
+    const uid = String(name || 'usuario').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'usuario';
+    const store = loadLocalVoiceStore();
+    const prev = store.users[uid];
+    const samples = prev ? (prev.samples || 1) + 1 : 1;
+    const merged = prev && Array.isArray(prev.embedding)
+      ? emb.map((v, i) => (prev.embedding[i] * (samples - 1) + v) / samples)
+      : emb;
+    const norm = Math.sqrt(merged.reduce((a, v) => a + v * v, 0)) || 1;
+    store.users[uid] = {
+      user_id: uid,
+      name: String(name || uid).trim(),
+      level: Math.max(1, Math.min(5, parseInt(level || '5', 10))),
+      embedding: merged.map((v) => v / norm),
+      samples,
+      biometric_public_key_pem: pubPem || (prev && prev.biometric_public_key_pem) || '',
+      has_biometric: Boolean(pubPem || (prev && prev.biometric_public_key_pem)),
+    };
+    store.owner = store.users[uid];
+    store.enabled = true;
+    saveLocalVoiceStore(store);
+    return { user: store.users[uid], samples };
+  }
+
+  async function identifyLocalVoice(wavBlob) {
+    const emb = await extractVoiceEmbedding(wavBlob);
+    const store = loadLocalVoiceStore();
+    const users = Object.values(store.users || {});
+    if (!users.length) return { matched: false, score: 0, reason: 'no_enrolled_users' };
+    let best = null;
+    let bestScore = -1;
+    for (const u of users) {
+      const sc = cosineSim(emb, u.embedding);
+      if (sc > bestScore) { bestScore = sc; best = u; }
+    }
+    const matched = bestScore >= LOCAL_VOICE_THRESHOLD;
+    if (matched) {
+      try { localStorage.setItem(LOCAL_ATTEMPTS_KEY, '0'); } catch (_) {}
+      return { matched: true, user: best, score: Number(bestScore.toFixed(4)) };
+    }
+    let att = 0;
+    try { att = parseInt(localStorage.getItem(LOCAL_ATTEMPTS_KEY) || '0', 10) + 1; } catch (_) { att = 1; }
+    try { localStorage.setItem(LOCAL_ATTEMPTS_KEY, String(att)); } catch (_) {}
+    return {
+      matched: false,
+      score: Number(bestScore.toFixed(4)),
+      threshold: LOCAL_VOICE_THRESHOLD,
+      attempts: att,
+      max_attempts: 3,
+      fallback_required: att >= 3,
+    };
+  }
+
+  function localVoiceStatus() {
+    const store = loadLocalVoiceStore();
+    const users = Object.values(store.users || {});
+    const totalSamples = users.reduce((a, u) => a + (u.samples || 1), 0);
+    return {
+      enabled: !!store.enabled,
+      enrolled: users.length > 0,
+      samples: totalSamples,
+      users,
+      attempts: (() => { try { return parseInt(localStorage.getItem(LOCAL_ATTEMPTS_KEY) || '0', 10); } catch (_) { return 0; } })(),
+    };
+  }
+
+  function forgetLocalVoice() {
+    saveLocalVoiceStore({ enabled: false, users: {}, owner: null });
+    try { localStorage.setItem(LOCAL_ATTEMPTS_KEY, '0'); } catch (_) {}
+  }
+
+  function deleteLocalMemory(category, key) {
+    mem.memories = mem.memories.filter((m) => !(m.category === category && m.key === key));
+    persistMem();
+  }
+
+  function getLocalRoutines() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(LOCAL_ROUTINES_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function addLocalRoutine(name, trigger, steps) {
+    const list = getLocalRoutines();
+    const item = {
+      id: uid('rt'),
+      name: String(name || '').trim(),
+      trigger: String(trigger || '').trim(),
+      steps: Array.isArray(steps) ? steps : String(steps || '').split('\n').map((s) => s.trim()).filter(Boolean),
+    };
+    list.unshift(item);
+    saveJson(LOCAL_ROUTINES_KEY, list.slice(0, 50));
+    return item;
+  }
+
+  function deleteLocalRoutine(id) {
+    const list = getLocalRoutines().filter((r) => r.id !== id);
+    saveJson(LOCAL_ROUTINES_KEY, list);
+  }
+
+  async function askGeminiVision(apiKey, base64Jpeg, question) {
+    const resp = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(apiKey),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: question || 'Descreva o que aparece nesta imagem de forma breve em português.' },
+              { inlineData: { mimeType: 'image/jpeg', data: base64Jpeg } },
+            ],
+          }],
+        }),
+      }
+    );
+    if (!resp.ok) throw new Error('Gemini HTTP ' + resp.status);
+    const data = await resp.json();
+    const part = data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0];
+    return String((part && part.text) || '').trim();
+  }
+
   window.JarvisMobileAgent = {
     getMemory: () => mem,
     getConfig: () => cfg,
@@ -521,6 +709,10 @@
       return cfg;
     },
     addMemory,
+    deleteLocalMemory,
+    getLocalRoutines,
+    addLocalRoutine,
+    deleteLocalRoutine,
     recordEvent,
     addMobileTask,
     needsPC,
@@ -530,6 +722,11 @@
     handleCommand,
     syncWithPC,
     recordWav,
+    enrollLocalVoice,
+    identifyLocalVoice,
+    localVoiceStatus,
+    forgetLocalVoice,
+    askGeminiVision,
     pendingSyncCount() {
       return (
         mem.memories.filter((m) => !m.synced).length +

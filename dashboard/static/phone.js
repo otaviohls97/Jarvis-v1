@@ -3,6 +3,7 @@
  */
 (() => {
   const KEY_STORAGE = 'jarvis_phone_key';
+  const GEMINI_KEY_STORAGE = 'jarvis_gemini_key';
   const RBAC_TOKEN_STORAGE = 'jarvis_rbac_session';
   const PREFS_STORAGE = 'jarvis_phone_prefs'; // visual & voice prefs only, never memory/keys
 
@@ -15,9 +16,12 @@
   };
 
   let phoneKey = '';
+  let geminiKey = '';
   let rbacToken = '';
   let lastChallenge = '';
+  let localSession = null;
   try { rbacToken = localStorage.getItem(RBAC_TOKEN_STORAGE) || ''; } catch (_) {}
+  try { geminiKey = localStorage.getItem(GEMINI_KEY_STORAGE) || ''; } catch (_) {}
   let prefs = loadPrefs();
   let ws = null;
   let wsTimer = null;
@@ -205,6 +209,27 @@
   }
 
   async function sendSnapshotBlob(blob, filename, question) {
+    if ((!pcOnline || !phoneKey) && geminiKey && window.JarvisMobileAgent && window.JarvisMobileAgent.askGeminiVision) {
+      $('vision-status').textContent = 'Analisando imagem com Gemini…';
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+          r.onerror = reject;
+          r.readAsDataURL(blob);
+        });
+        const ans = await window.JarvisMobileAgent.askGeminiVision(geminiKey, b64, question);
+        $('vision-status').textContent = 'Análise concluída via Gemini!';
+        addMsg('u', '📷 ' + question);
+        addMsg('j', '[Gemini Visão] ' + (ans || 'Imagem analisada.'));
+        speakText(ans || '');
+        $('vision-question').value = '';
+        return;
+      } catch (err) {
+        $('vision-status').textContent = 'Falha na análise Gemini: ' + err.message;
+        return;
+      }
+    }
     const fd = new FormData();
     fd.append('file', blob, filename);
     fd.append('question', question);
@@ -415,7 +440,17 @@
 
   async function loadVoiceIdStatus() {
     const el = $('vid-status');
-    if (!el || !phoneKey) return;
+    if (!el) return;
+    if (!phoneKey || !pcOnline) {
+      if (window.JarvisMobileAgent && window.JarvisMobileAgent.localVoiceStatus) {
+        const st = window.JarvisMobileAgent.localVoiceStatus();
+        if ($('vid-enabled')) $('vid-enabled').checked = !!st.enabled;
+        el.textContent = st.enrolled
+          ? `[Local] Voice ID cadastrada (${st.samples} amostra(s), ${st.users.length} usuário(s)).`
+          : '[Local] Nenhuma voz cadastrada. Grave uma amostra de fala abaixo.';
+      }
+      return;
+    }
     try {
       const st = await api('/api/phone/voice-id/status');
       $('vid-enabled').checked = !!st.enabled;
@@ -428,6 +463,14 @@
   }
 
   async function loadBrief() {
+    if (!phoneKey || !pcOnline) {
+      const m = window.JarvisMobileAgent ? window.JarvisMobileAgent.getMemory() : { memories: [], mobile_tasks: [] };
+      const now = new Date();
+      const summary = `Hoje é ${now.toLocaleDateString('pt-BR')}, ${now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Modo Gemini Live ativo no celular com ${m.memories.length} memória(s) e ${m.mobile_tasks.length} tarefa(s) locais.`;
+      addMsg('j', '☀️ Resumo do Dia: ' + summary);
+      speakText(summary);
+      return;
+    }
     try {
       const data = await api('/api/phone/brief');
       addMsg('j', '☀️ Resumo do Dia: ' + data.summary);
@@ -438,9 +481,45 @@
   }
 
   async function loadMemory(q) {
+    const box = $('memory-list');
+    if (!phoneKey || !pcOnline) {
+      const query = (q || '').toLowerCase();
+      const m = window.JarvisMobileAgent ? window.JarvisMobileAgent.getMemory() : { memories: [] };
+      const items = (m.memories || []).filter((it) => !query || `${it.category} ${it.key} ${it.value}`.toLowerCase().includes(query));
+      box.innerHTML = '';
+      if (!items.length) {
+        box.innerHTML = '<div class="card-sub">Nenhuma memória local salva ainda. Adicione acima para testar.</div>';
+        return;
+      }
+      items.forEach((it) => {
+        const el = document.createElement('div');
+        el.className = 'item';
+        const top = document.createElement('div');
+        top.className = 'item-top';
+        const keySpan = document.createElement('span');
+        keySpan.className = 'item-key';
+        keySpan.textContent = it.key;
+        const right = document.createElement('div');
+        right.style.display = 'flex'; right.style.gap = '6px'; right.style.alignItems = 'center';
+        const badge = document.createElement('span');
+        badge.className = 'badge'; badge.textContent = it.category + ' · local';
+        const del = document.createElement('button');
+        del.className = 'btn btn-danger btn-sm'; del.textContent = 'Esquecer';
+        del.onclick = () => {
+          window.JarvisMobileAgent.deleteLocalMemory(it.category, it.key);
+          loadMemory($('mem-search').value.trim());
+        };
+        right.append(badge, del);
+        top.append(keySpan, right);
+        const val = document.createElement('div');
+        val.className = 'item-val'; val.textContent = it.value;
+        el.append(top, val);
+        box.appendChild(el);
+      });
+      return;
+    }
     try {
       const data = await api('/api/phone/memory' + (q ? '?q=' + encodeURIComponent(q) : ''));
-      const box = $('memory-list');
       box.innerHTML = '';
       if (!data.items.length) {
         box.innerHTML = '<div class="card-sub">Nenhuma memória encontrada no PC.</div>';
@@ -472,7 +551,7 @@
         box.appendChild(el);
       });
     } catch (err) {
-      $('memory-list').textContent = 'Erro: ' + err.message;
+      box.textContent = 'Erro: ' + err.message;
     }
   }
 
@@ -650,6 +729,22 @@
   });
 
   // ── Event wiring ──
+  if ($('gemini-login-btn')) {
+    $('gemini-login-btn').onclick = async () => {
+      const val = ($('gemini-login-input') && $('gemini-login-input').value.trim()) || '';
+      if (!val || val.length < 12) {
+        const err = $('pair-error');
+        if (err) { err.textContent = 'Cole uma chave de API do Gemini Live válida.'; err.classList.remove('hidden'); }
+        return;
+      }
+      geminiKey = val;
+      try { localStorage.setItem(GEMINI_KEY_STORAGE, geminiKey); } catch (_) {}
+      if ($('gemini-login-input')) $('gemini-login-input').value = '';
+      setStatus('online', 'GEMINI LIVE');
+      await showApp();
+    };
+  }
+
   $('pair-save-btn').onclick = async () => {
     const val = $('pair-key-input').value.trim();
     if (!val) return;
@@ -860,6 +955,12 @@
       el.textContent = 'Gravando sua voz por 2,5 segundos… fale agora!';
       try {
         const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        if (!phoneKey || !pcOnline) {
+          const out = await window.JarvisMobileAgent.enrollLocalVoice('Criador', 5, wav, '');
+          el.textContent = `[Local] Amostra cadastrada! Total: ${out.samples} amostra(s).`;
+          loadVoiceIdStatus();
+          return;
+        }
         const fd = new FormData();
         fd.append('file', wav, 'enroll.wav');
         const res = await fetch('/api/phone/voice-id/enroll', { method: 'POST', headers: headers(), body: fd });
@@ -878,6 +979,13 @@
       el.textContent = 'Gravando para verificar por 2,5 segundos… fale agora!';
       try {
         const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        if (!phoneKey || !pcOnline) {
+          const data = await window.JarvisMobileAgent.identifyLocalVoice(wav);
+          el.textContent = data.matched
+            ? `[Local] Voz confirmada: ${data.user.name} (score: ${data.score})`
+            : `[Local] Voz não reconhecida (score: ${data.score}, tentativa ${data.attempts}/3).`;
+          return;
+        }
         const fd = new FormData();
         fd.append('file', wav, 'verify.wav');
         const res = await fetch('/api/phone/voice-id/verify', { method: 'POST', headers: headers(), body: fd });
@@ -894,6 +1002,11 @@
   if ($('vid-forget-btn')) {
     $('vid-forget-btn').onclick = async () => {
       try {
+        if (!phoneKey || !pcOnline) {
+          window.JarvisMobileAgent.forgetLocalVoice();
+          loadVoiceIdStatus();
+          return;
+        }
         await api('/api/phone/voice-id', { method: 'DELETE' });
         loadVoiceIdStatus();
       } catch (err) {
@@ -918,6 +1031,26 @@
     const bioBtn = $('rbac-bio-btn');
     const voiceBtn = $('rbac-voice-login-btn');
     if (!info) return;
+    if (!phoneKey || !pcOnline) {
+      const st = window.JarvisMobileAgent.localVoiceStatus();
+      if (localSession) {
+        info.textContent = `[Local] Sessão ativa: ${localSession.name} · Nível ${localSession.level} · via ${localSession.auth_method}`;
+        if (lockBtn) lockBtn.style.display = '';
+        if (bioBtn) bioBtn.style.display = 'none';
+      } else {
+        info.textContent = st.users.length === 0
+          ? '[Local] Nenhum usuário cadastrado ainda. Use o formulário abaixo para gravar voz + digital.'
+          : `[Local] Sem sessão ativa · Tentativas de voz: ${st.attempts}/3`;
+        if (lockBtn) lockBtn.style.display = 'none';
+        if (bioBtn) bioBtn.style.display = st.attempts >= 3 ? '' : 'none';
+      }
+      if (byokStatus) {
+        byokStatus.textContent = geminiKey
+          ? 'Chave Gemini Live ativa neste aparelho (modo teste standalone).'
+          : 'Sem chave Gemini Live salva neste aparelho.';
+      }
+      return;
+    }
     try {
       const data = await api('/api/phone/auth/session');
       if (data.authenticated && data.session) {
@@ -977,7 +1110,16 @@
     const msg = $('rbac-msg');
     if (msg) msg.textContent = 'Acionando impressão digital (BiometricPrompt)…';
     try {
-      const ch = challenge || lastChallenge;
+      const ch = challenge || lastChallenge || ('local-' + Date.now());
+      if (!phoneKey || !pcOnline) {
+        await runAndroidBiometricSign(ch);
+        const st = window.JarvisMobileAgent.localVoiceStatus();
+        const u = st.users[0] || { name: 'Criador', level: 5 };
+        localSession = { name: u.name, level: u.level, auth_method: 'biometric_prompt' };
+        if (msg) msg.textContent = `[Local] Digital confirmada via Android Keystore! Nível ${u.level}.`;
+        await loadRbacSession();
+        return;
+      }
       let uid = '';
       try { uid = localStorage.getItem('jarvis_rbac_last_user') || ''; } catch (_) {}
       if (!uid) {
@@ -1009,6 +1151,22 @@
       if (msg) msg.textContent = 'Gravando voz para login (2,5s)… fale agora!';
       try {
         const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        if (!phoneKey || !pcOnline) {
+          const data = await window.JarvisMobileAgent.identifyLocalVoice(wav);
+          if (data.matched) {
+            localSession = { name: data.user.name, level: data.user.level, auth_method: 'voice_id_local' };
+            if (msg) msg.textContent = `[Local] Bem-vindo, ${data.user.name}! Nível ${data.user.level} (score ${data.score}).`;
+            await loadRbacSession();
+          } else if (data.fallback_required) {
+            if ($('rbac-bio-btn')) $('rbac-bio-btn').style.display = '';
+            if (msg) msg.textContent = '[Local] 3 falhas de voz. Acionando impressão digital…';
+            await triggerBiometricFallback('local-' + Date.now());
+          } else {
+            if (msg) msg.textContent = `[Local] Voz não reconhecida (${data.attempts || 0}/3, score ${data.score}).`;
+            await loadRbacSession();
+          }
+          return;
+        }
         const fd = new FormData();
         fd.append('file', wav, 'login.wav');
         const res = await fetch('/api/phone/auth/voice-login', { method: 'POST', headers: headers(), body: fd });
@@ -1041,6 +1199,12 @@
   if ($('rbac-lock-btn')) {
     $('rbac-lock-btn').onclick = async () => {
       const msg = $('rbac-msg');
+      if (!phoneKey || !pcOnline) {
+        localSession = null;
+        if (msg) msg.textContent = '[Local] Sessão bloqueada manualmente.';
+        await loadRbacSession();
+        return;
+      }
       try {
         await api('/api/phone/auth/lock', { method: 'POST' });
         setRbacToken('');
@@ -1062,6 +1226,14 @@
         if (msg) msg.textContent = 'Cole sua gemini_api_key antes de salvar.';
         return;
       }
+      geminiKey = key;
+      try { localStorage.setItem(GEMINI_KEY_STORAGE, geminiKey); } catch (_) {}
+      if (!phoneKey || !pcOnline) {
+        if (input) input.value = '';
+        if (msg) msg.textContent = '[Local] Chave Gemini Live salva neste aparelho.';
+        await loadRbacSession();
+        return;
+      }
       try {
         await api('/api/phone/auth/api-key', {
           method: 'POST',
@@ -1080,6 +1252,13 @@
   if ($('rbac-byok-remove-btn')) {
     $('rbac-byok-remove-btn').onclick = async () => {
       const msg = $('rbac-msg');
+      geminiKey = '';
+      try { localStorage.removeItem(GEMINI_KEY_STORAGE); } catch (_) {}
+      if (!phoneKey || !pcOnline) {
+        if (msg) msg.textContent = '[Local] Chave Gemini Live removida deste aparelho.';
+        await loadRbacSession();
+        return;
+      }
       try {
         await api('/api/phone/auth/api-key', {
           method: 'POST',
@@ -1112,6 +1291,20 @@
         if (window.JarvisAndroid && typeof window.JarvisAndroid.getBiometricPublicKey === 'function') {
           pubPem = window.JarvisAndroid.getBiometricPublicKey() || '';
         }
+        if (newApiKey) {
+          geminiKey = newApiKey;
+          try { localStorage.setItem(GEMINI_KEY_STORAGE, geminiKey); } catch (_) {}
+        }
+        if (!phoneKey || !pcOnline) {
+          const out = await window.JarvisMobileAgent.enrollLocalVoice(name, level, wav, pubPem);
+          if (msg) msg.textContent = `[Local] ${out.user.name} cadastrado (Nível ${out.user.level}${pubPem ? ' · Digital vinculada' : ''}).`;
+          if ($('rbac-new-name')) $('rbac-new-name').value = '';
+          if ($('rbac-new-contacts')) $('rbac-new-contacts').value = '';
+          if ($('rbac-new-api-key')) $('rbac-new-api-key').value = '';
+          await loadRbacSession();
+          await loadVoiceIdStatus();
+          return;
+        }
         const fd = new FormData();
         fd.append('file', wav, 'enroll.wav');
         fd.append('name', name);
@@ -1133,7 +1326,7 @@
     };
   }
 
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 
@@ -1145,6 +1338,6 @@
   } else {
     phoneKey = (localStorage.getItem(KEY_STORAGE) || '').trim();
   }
-  if (phoneKey) showApp();
+  if (phoneKey || geminiKey) showApp();
   else showPair('');
 })();

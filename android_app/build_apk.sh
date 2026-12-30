@@ -13,7 +13,18 @@ APKSIGNER="$BT/apksigner"
 
 WORK="$ROOT/build"
 rm -rf "$WORK"
-mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/compiled" "$WORK/apk"
+mkdir -p "$WORK/gen" "$WORK/classes" "$WORK/compiled" "$WORK/apk" "$WORK/assets"
+cp -r "$ROOT/assets/"* "$WORK/assets/"
+STATIC="$ROOT/../dashboard/static"
+if [ -d "$STATIC" ]; then
+  cp "$STATIC/phone.css" "$STATIC/phone_agent.js" "$STATIC/phone.js" "$STATIC/icon.svg" "$WORK/assets/"
+  sed -e 's|href="/phone.css"|href="phone.css"|g' \
+      -e 's|src="/phone_agent.js"|src="phone_agent.js"|g' \
+      -e 's|src="/phone.js"|src="phone.js"|g' \
+      -e 's|href="/icon.svg"|href="icon.svg"|g' \
+      -e 's|href="/manifest.webmanifest"|href="#"|g' \
+      "$STATIC/phone.html" > "$WORK/assets/phone.html"
+fi
 
 echo "[1/6] Compiling resources with aapt2..."
 "$AAPT2" compile --dir "$ROOT/res" -o "$WORK/compiled/res.zip"
@@ -23,7 +34,7 @@ echo "[2/6] Linking resources and manifest..."
   -I "$PLATFORM" \
   --manifest "$ROOT/AndroidManifest.xml" \
   --java "$WORK/gen" \
-  -A "$ROOT/assets" \
+  -A "$WORK/assets" \
   -o "$WORK/apk/base.apk" \
   "$WORK/compiled/res.zip"
 
