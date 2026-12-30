@@ -535,6 +535,48 @@ def build_phone_router(
         await _enqueue(f"Execute a tarefa ensinada '{found['name']}'{app_part}: {steps_text}")
         return JSONResponse({"ok": True, "ran": found.get("name")})
 
+    # ── System & voice language (all supported voice-command languages) ───────
+
+    @router.get("/api/phone/languages")
+    async def phone_languages_get(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import speech_languages
+        from memory.config_manager import load_api_keys
+
+        cfg = load_api_keys()
+        current = speech_languages.code(
+            cfg.get("ui_language") or cfg.get("conversation_language") or "pt"
+        ) or "pt"
+        opts = [
+            {"code": code, "name": label}
+            for label, code in speech_languages.options(ui=current)
+        ]
+        return JSONResponse({"ok": True, "current": current, "languages": opts})
+
+    @router.post("/api/phone/language")
+    async def phone_language_set(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import language as conv_lang, speech_languages
+        from memory.config_manager import update_config
+
+        code = speech_languages.code(body.get("code"))
+        if not code or code not in speech_languages.available():
+            return JSONResponse({"ok": False, "error": "Unsupported language code"}, status_code=400)
+        update_config(ui_language=code, conversation_language=code)
+        conv_lang._set(code, sure=True)
+        return JSONResponse({
+            "ok": True,
+            "current": code,
+            "name": speech_languages.name(code, ui=code),
+        })
+
     # ── Morning brief & background tasks ──────────────────────────────────────
 
     @router.get("/api/phone/brief")

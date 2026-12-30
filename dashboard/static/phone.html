@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#07090f">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>JARVIS Companion</title>
+  <title>Assistente Companion</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/icon.svg">
@@ -14,7 +14,7 @@
 </head>
 <body data-theme="indigo">
   <header class="app-header">
-    <div class="brand">J<em>A</em>RVIS</div>
+    <div class="brand"><em>◈</em> CORE</div>
     <div id="status-pill" class="pill"><span class="dot"></span><span id="status-text">OFFLINE</span></div>
     <div class="spacer"></div>
     <button class="icon-btn" id="cam-btn" title="Visão / Câmera" aria-label="Visão">📷</button>
@@ -23,8 +23,8 @@
   <!-- Pairing Screen -->
   <section id="pair-view">
     <div class="pair-card">
-      <h1>CONECTAR AO JARVIS</h1>
-      <p>Toda a memória, histórico, rotinas e chaves de IA ficam <strong>exclusivamente no seu PC</strong>. Cole a chave exibida por <code>python -m core.phone_link pair --tailscale</code> ou abra o link QR.</p>
+      <h1>CONECTAR AO PC</h1>
+      <p>Toda a memória, histórico, rotinas e chaves de IA ficam <strong>exclusivamente no seu PC</strong>. Cole a chave exibida em <strong>Conexão Remota</strong> no computador ou abra o link QR.</p>
       <input id="pair-key-input" class="input" type="password" placeholder="Chave de pareamento" autocomplete="off">
       <button class="btn btn-primary" id="pair-save-btn">Conectar ao PC</button>
       <p id="pair-error" class="err-text hidden"></p>
@@ -36,7 +36,7 @@
     <!-- TAB 1: HUD -->
     <section id="tab-hud" class="tab-panel active">
       <div class="hud-stage">
-        <button id="core-btn" class="core-orb" data-look="reactor" aria-label="Falar com JARVIS">
+        <button id="core-btn" class="core-orb" data-look="reactor" aria-label="Falar com o assistente">
           <span class="core-icon">◉</span>
           <span id="core-label" class="core-label">FALAR</span>
         </button>
@@ -53,7 +53,7 @@
       <main id="feed" class="feed"></main>
 
       <div class="composer">
-        <input id="text-input" class="input" type="text" placeholder="Peça algo ao JARVIS…" enterkeyhint="send">
+        <input id="text-input" class="input" type="text" placeholder="Digite um comando…" enterkeyhint="send">
         <button id="send-btn" class="btn btn-primary">Enviar</button>
       </div>
     </section>
@@ -70,7 +70,7 @@
             <video id="vision-video" autoplay playsinline muted class="hidden"></video>
             <div id="vision-placeholder" class="vision-placeholder">Abrindo câmera… ou use "Enviar foto".</div>
           </div>
-          <div id="vision-status" class="card-sub">A foto é enviada diretamente ao JARVIS no seu PC.</div>
+          <div id="vision-status" class="card-sub">A foto é enviada diretamente ao seu PC.</div>
           <input id="vision-question" class="input" type="text" placeholder="O que quer perguntar sobre a imagem?">
           <div class="btn-row">
             <button id="vision-capture-btn" class="btn btn-primary" style="flex:1;">Capturar e perguntar</button>
@@ -86,10 +86,10 @@
       <div class="scroll-body">
         <div class="card">
           <div class="card-head">
-            <span class="card-title">Memória no JARVIS (PC)</span>
+            <span class="card-title">Memória no PC</span>
             <button id="clear-hist-btn" class="btn btn-danger btn-sm">Limpar chat</button>
           </div>
-          <div class="card-sub">Tudo que você salva ou apaga aqui atualiza diretamente o <code>long_term.json</code> do JARVIS no PC. Senhas, tokens e cartões são bloqueados.</div>
+          <div class="card-sub">Tudo que você salva ou apaga aqui atualiza diretamente o <code>long_term.json</code> no seu PC. Senhas, tokens e cartões são bloqueados.</div>
           <div class="btn-row">
             <select id="mem-cat" class="select" style="max-width:140px;">
               <option value="notes">Notas</option>
@@ -102,7 +102,7 @@
             <input id="mem-key" class="input" style="flex:1;" type="text" placeholder="Chave (ex.: estacionamento)">
           </div>
           <input id="mem-val" class="input" type="text" placeholder="Valor (ex.: nível 3, vaga B12)">
-          <button id="mem-add-btn" class="btn btn-primary">Salvar na memória do Jarvis</button>
+          <button id="mem-add-btn" class="btn btn-primary">Salvar na memória do PC</button>
           <div id="mem-status"></div>
         </div>
 
@@ -143,7 +143,7 @@
 
         <div class="card">
           <span class="card-title">Ensinar Tarefa / Pilot (salvo no PC)</span>
-          <div class="card-sub">Registre um passo a passo para o JARVIS repetir no PC quando você pedir.</div>
+          <div class="card-sub">Registre um passo a passo para o assistente repetir no PC quando você pedir.</div>
           <input id="tt-name" class="input" type="text" placeholder="Nome (ex.: Ativar tema escuro)">
           <input id="tt-app" class="input" type="text" placeholder="App alvo (opcional)">
           <textarea id="tt-steps" class="textarea" placeholder="Um passo por linha:&#10;Abrir Configurações&#10;Clicar em Aparência&#10;Ativar Tema Escuro"></textarea>
@@ -171,19 +171,20 @@
         </div>
 
         <div class="card">
-          <span class="card-title">Voz e Conversa</span>
+          <span class="card-title">Idioma e Voz</span>
           <div class="setting-row">
-            <div><div class="label">Idioma do ditado / voz</div></div>
-            <select id="pref-lang" class="select" style="max-width:130px;">
-              <option value="pt-BR">Português (BR)</option>
-              <option value="en-US">English (US)</option>
-              <option value="es-ES">Español</option>
+            <div>
+              <div class="label">Idioma do sistema e voz</div>
+              <div class="desc">Mesmo idioma na interface e nos comandos de voz</div>
+            </div>
+            <select id="pref-lang" class="select" style="max-width:155px;">
+              <option value="pt">Português (pt)</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
               <div class="label">Falar respostas</div>
-              <div class="desc">Lê em voz alta as respostas do JARVIS</div>
+              <div class="desc">Lê em voz alta as respostas do assistente</div>
             </div>
             <input id="pref-autospeak" type="checkbox">
           </div>

@@ -195,7 +195,7 @@
       if (!blob) return;
       await sendSnapshotBlob(blob, 'vision.jpg', question);
     }, 'image/jpeg', 0.85);
-    msgEl.textContent = 'Enviando imagem ao JARVIS no PC…';
+    msgEl.textContent = 'Enviando imagem ao PC…';
   }
 
   async function sendSnapshotBlob(blob, filename, question) {
@@ -209,7 +209,7 @@
       });
       $('vision-status').textContent = 'Imagem enviada para análise no PC!';
       addMsg('u', '📷 ' + question);
-      addMsg('sys', 'Imagem enviada ao JARVIS no PC.');
+      addMsg('sys', 'Imagem enviada ao PC.');
       $('vision-question').value = '';
     } catch (err) {
       $('vision-status').textContent = 'Falha ao enviar imagem: ' + err.message;
@@ -264,7 +264,7 @@
       const mode = (data.transport || 'lan').toUpperCase();
       setStatus('online', mode === 'LAN' ? 'ONLINE' : mode);
       $('conn-meta').textContent =
-        `Origem: ${window.location.origin} | Transporte: ${mode} | Memória: JARVIS PC` +
+        `Origem: ${window.location.origin} | Transporte: ${mode} | Memória: PC` +
         (data.public_url ? ` | Túnel: ${data.public_url}` : '');
       return true;
     } catch (err) {
@@ -282,7 +282,7 @@
       const feed = $('feed');
       feed.innerHTML = '';
       if (!data.history || !data.history.length) {
-        addMsg('sys', 'Conectado ao JARVIS. Toda a memória e histórico ficam no seu PC.');
+        addMsg('sys', 'Conectado ao PC. Toda a memória e histórico ficam no seu PC.');
         return;
       }
       data.history.forEach((m) => {
@@ -324,7 +324,7 @@
       const box = $('memory-list');
       box.innerHTML = '';
       if (!data.items.length) {
-        box.innerHTML = '<div class="card-sub">Nenhuma memória encontrada no Jarvis.</div>';
+        box.innerHTML = '<div class="card-sub">Nenhuma memória encontrada no PC.</div>';
         return;
       }
       data.items.forEach((m) => {
@@ -363,7 +363,7 @@
       const box = $('routines-list');
       box.innerHTML = '';
       if (!data.routines.length) {
-        box.innerHTML = '<div class="card-sub">Nenhuma rotina salva no Jarvis ainda.</div>';
+        box.innerHTML = '<div class="card-sub">Nenhuma rotina salva no PC ainda.</div>';
         return;
       }
       data.routines.forEach((r) => {
@@ -406,7 +406,7 @@
       const box = $('taught-list');
       box.innerHTML = '';
       if (!data.tasks.length) {
-        box.innerHTML = '<div class="card-sub">Nenhuma tarefa ensinada ao Jarvis ainda.</div>';
+        box.innerHTML = '<div class="card-sub">Nenhuma tarefa ensinada no PC ainda.</div>';
         return;
       }
       data.tasks.forEach((t) => {
@@ -494,6 +494,7 @@
     applyAppearance();
     const ok = await checkStatus();
     if (ok) {
+      await loadLanguages();
       await loadHistory();
       connectWS();
     }
@@ -554,7 +555,7 @@
       $('mem-key').value = '';
       $('mem-val').value = '';
       status.className = 'ok-text';
-      status.textContent = 'Salvo na memória do Jarvis no PC.';
+      status.textContent = 'Salvo na memória do PC.';
       loadMemory($('mem-search').value.trim());
     } catch (err) {
       status.className = 'err-text';
@@ -580,7 +581,7 @@
         }),
       });
       $('rt-name').value = ''; $('rt-trigger').value = ''; $('rt-steps').value = '';
-      status.className = 'ok-text'; status.textContent = 'Rotina salva no Jarvis PC.';
+      status.className = 'ok-text'; status.textContent = 'Rotina salva no PC.';
       loadRoutines();
     } catch (err) {
       status.className = 'err-text'; status.textContent = err.message;
@@ -601,18 +602,49 @@
         }),
       });
       $('tt-name').value = ''; $('tt-app').value = ''; $('tt-steps').value = '';
-      status.className = 'ok-text'; status.textContent = 'Tarefa ensinada salva no Jarvis PC.';
+      status.className = 'ok-text'; status.textContent = 'Tarefa ensinada salva no PC.';
       loadTaught();
     } catch (err) {
       status.className = 'err-text'; status.textContent = err.message;
     }
   };
 
+  async function loadLanguages() {
+    const sel = $('pref-lang');
+    try {
+      const data = await api('/api/phone/languages');
+      if (Array.isArray(data.languages) && data.languages.length) {
+        sel.innerHTML = '';
+        data.languages.forEach((l) => {
+          const opt = document.createElement('option');
+          opt.value = l.code;
+          opt.textContent = `${l.name} (${l.code})`;
+          sel.appendChild(opt);
+        });
+        const cur = (data.current || prefs.lang || 'pt').split('-')[0].toLowerCase();
+        sel.value = cur;
+        prefs.lang = cur;
+        savePrefs();
+      }
+    } catch (_) {}
+  }
+
   // Settings
-  $('pref-lang').value = prefs.lang;
+  $('pref-lang').value = (prefs.lang || 'pt').split('-')[0].toLowerCase();
   $('pref-autospeak').checked = !!prefs.autoSpeak;
   $('pref-handsfree').checked = !!prefs.handsFree;
-  $('pref-lang').onchange = (e) => { prefs.lang = e.target.value; savePrefs(); };
+  $('pref-lang').onchange = async (e) => {
+    const code = e.target.value;
+    prefs.lang = code;
+    savePrefs();
+    try {
+      await api('/api/phone/language', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+    } catch (_) {}
+  };
   $('pref-autospeak').onchange = (e) => { prefs.autoSpeak = e.target.checked; savePrefs(); };
   $('pref-handsfree').onchange = (e) => { prefs.handsFree = e.target.checked; savePrefs(); };
   document.querySelectorAll('[data-pick-look]').forEach((el) => {

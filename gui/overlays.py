@@ -285,23 +285,23 @@ class HueWheel(QWidget):
 class CustomizeOverlay(QWidget):
     """Floating overlay — change assistant name, user name, UI colour and voice."""
 
-    saved = pyqtSignal(str, str, str, str)   # assistant_name, user_name, ui_color, voice
-    _OW, _OH = 400, 588
+    saved = pyqtSignal(str, str, str, str, str)   # assistant_name, user_name, ui_color, voice, language
+    _OW, _OH = 410, 650
 
-    def __init__(self, assistant_name="JARVIS", user_name="",
-                 ui_color=DEFAULT_UI_COLOR, voice="", parent=None):
+    def __init__(self, assistant_name="", user_name="",
+                 ui_color=DEFAULT_UI_COLOR, voice="", language="pt", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             CustomizeOverlay {{
-                background: rgba(0, 6, 10, 245);
+                background: rgba(7, 9, 15, 245);
                 border: 1px solid {C.BORDER_B};
-                border-radius: 0px;
+                border-radius: 8px;
             }}
         """)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 18, 24, 18)
-        lay.setSpacing(8)
+        lay.setSpacing(7)
 
         def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt); w.setAlignment(align)
@@ -310,16 +310,34 @@ class CustomizeOverlay(QWidget):
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
 
-        _fs = (f"QLineEdit {{ background: #000d12; color: {C.TEXT}; "
-               f"border: 1px solid {C.BORDER}; border-radius: 3px; padding: 4px 8px; }}"
-               f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}")
+        _fs = (f"QLineEdit, QComboBox {{ background: {C.PANEL}; color: {C.TEXT}; "
+               f"border: 1px solid {C.BORDER}; border-radius: 4px; padding: 4px 8px; }}"
+               f"QLineEdit:focus, QComboBox:focus {{ border: 1px solid {C.PRI}; }}")
 
-        lay.addWidget(_lbl("⚙  CUSTOMISE ASSISTANT", 12, True))
+        lay.addWidget(_lbl("⚙  CONFIGURAÇÕES DO SISTEMA", 12, True))
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         lay.addWidget(sep)
 
-        lay.addWidget(_lbl("ASSISTANT NAME", 8, color=C.TEXT_DIM,
+        lay.addWidget(_lbl("IDIOMA DO SISTEMA E COMANDO DE VOZ", 8, color=C.TEXT_DIM,
+                            align=Qt.AlignmentFlag.AlignLeft))
+        self._lang_box = QComboBox()
+        self._lang_box.setFont(hud_font(10))
+        self._lang_box.setFixedHeight(32)
+        self._lang_box.setStyleSheet(_fs)
+        try:
+            from core import speech_languages
+            cur = speech_languages.code(language) or "pt"
+            for label, code in speech_languages.options(ui=cur):
+                self._lang_box.addItem(f"{label}  ({code})", code)
+            idx = self._lang_box.findData(cur)
+            if idx >= 0:
+                self._lang_box.setCurrentIndex(idx)
+        except Exception:
+            self._lang_box.addItem("Português (pt)", "pt")
+        lay.addWidget(self._lang_box)
+
+        lay.addWidget(_lbl("NOME DO ASSISTENTE", 8, color=C.TEXT_DIM,
                             align=Qt.AlignmentFlag.AlignLeft))
         self._name_input = QLineEdit(assistant_name)
         self._name_input.setFont(hud_font(10))
@@ -494,9 +512,10 @@ class CustomizeOverlay(QWidget):
         self.hide()
 
     def _save(self):
-        name = self._name_input.text().strip() or "JARVIS"
+        name = self._name_input.text().strip()
         user = self._user_input.text().strip()
-        self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
+        lang = str(self._lang_box.currentData() or "pt").strip().lower()
+        self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice, lang)
         self.hide()
 
 

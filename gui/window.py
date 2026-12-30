@@ -133,15 +133,15 @@ class MainWindow(QMainWindow):
 
         # Load customization from config
         _cfg = _read_full_config()
-        self._assistant_name: str = (_cfg.get("assistant_name") or "JARVIS").strip()
-        _display = self._assistant_name.upper()
+        self._assistant_name: str = (_cfg.get("assistant_name") or "").strip()
+        _display = self._display_name(self._assistant_name)
 
         # Apply the saved UI colour BEFORE panels/stylesheets are built
         _ui_color = (_cfg.get("ui_color") or "").strip()
         if _ui_color and _ui_color.lower() != DEFAULT_UI_COLOR:
             apply_ui_accent(_ui_color)
 
-        self.setWindowTitle(f"{_display} — {APP_VERSION}")
+        self.setWindowTitle(_display)
         self.setMinimumSize(_MIN_W, _MIN_H)
         self.resize(_DEFAULT_W, _DEFAULT_H)
 
@@ -1252,13 +1252,13 @@ class MainWindow(QMainWindow):
 
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
-        display = self._assistant_name.upper()
+        display = self._display_name(self._assistant_name)
         self._title_lbl = QLabel(display)
         self._title_lbl.setFont(px_font(19, QFont.Weight.Light, spacing=3.5))
         self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
         self._title_lbl.setToolTip(self._subtitle(display))
         name_col.addWidget(self._title_lbl)
-        self._sub_lbl = QLabel(f"{APP_VERSION}  ·  PERSONAL AI SYSTEM")
+        self._sub_lbl = QLabel("PERSONAL AI SYSTEM")
         self._sub_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=2.2))
         self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
         name_col.addWidget(self._sub_lbl)
@@ -1290,9 +1290,15 @@ class MainWindow(QMainWindow):
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     @staticmethod
+    def _display_name(raw: str) -> str:
+        clean = (raw or "").strip()
+        if not clean or clean.replace(".", "").upper() in ("JARVIS", "MARK"):
+            return "ASSISTANT"
+        return clean.upper()
+
+    @staticmethod
     def _subtitle(display: str) -> str:
-        return ("Just A Rather Very Intelligent System"
-                if display.replace(".", "") == "JARVIS" else "Personal AI Assistant")
+        return "Personal AI Assistant"
 
     def _fit_side_columns(self) -> None:
         """Side columns grow with the window, within limits, so the centre keeps
@@ -1339,10 +1345,12 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_status_strip"):
             return
         mic = ("MIC · MUTED", "MUTED_C") if self._muted else ("MIC · LIVE", "GREEN")
+        _cfg = _read_full_config()
+        _lang = str(_cfg.get("ui_language") or _cfg.get("conversation_language") or "pt").strip().upper()
         self._status_strip.set_items([
             (f"ENGINE · {getattr(self, '_engine_label', 'GEMINI LIVE')}", "GREEN"),
             mic,
-            (f"PROTOCOL · {APP_PROTOCOL}", "PRI"),
+            (f"LANG · {_lang}", "PRI"),
         ])
 
     def _build_left_panel(self) -> QWidget:
@@ -1692,6 +1700,7 @@ class MainWindow(QMainWindow):
         _btn("◈  AGENTES && INTEGRAÇÕES", self._open_integrations)
 
         _section("ASSISTENTE && MEMÓRIA")
+        _btn("🌐  IDIOMA DO SISTEMA", self._open_customize)
         _btn("🧠  MEMÓRIA", self._open_memory_panel)
         _btn("⚙  PERSONALIZAR", self._open_customize)
         _btn("🎧  DISPOSITIVOS DE ÁUDIO", self._open_audio_devices)
@@ -2947,10 +2956,11 @@ class MainWindow(QMainWindow):
                 pass
         cw = self.centralWidget()
         ov = CustomizeOverlay(
-            cfg.get("assistant_name", "JARVIS") or "JARVIS",
+            cfg.get("assistant_name", "") or "",
             cfg.get("user_name", ""),
             cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
             cfg.get("voice_name", ""),
+            cfg.get("ui_language") or cfg.get("conversation_language") or "pt",
             parent=cw,
         )
         ov.on_preview = self._preview_ui_color
@@ -2965,15 +2975,26 @@ class MainWindow(QMainWindow):
             retheme_all_widgets(old, current_palette())
 
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
-                           voice: str = ""):
-        """Update all name/theme-dependent UI elements and persist to config."""
-        self._assistant_name = name.strip() or "JARVIS"
-        display = self._assistant_name.upper()
-        self.setWindowTitle(f"{display} — {APP_VERSION}")
+                           voice: str = "", language: str = ""):
+        """Update all name/theme/language UI elements and persist to config."""
+        self._assistant_name = (name or "").strip()
+        display = self._display_name(self._assistant_name)
+        self.setWindowTitle(display)
         self._title_lbl.setText(display)
         self._title_lbl.setToolTip(self._subtitle(display))
-        self._log._ai_name_lc = self._assistant_name.lower()
+        self._log._ai_name_lc = (self._assistant_name or "assistant").lower()
         self.hud._assistant_name = display
+
+        if language:
+            try:
+                from core import language as _conv_lang, speech_languages as _sl
+                from memory.config_manager import update_config
+                _code = _sl.code(language) or "pt"
+                update_config(ui_language=_code, conversation_language=_code)
+                _conv_lang._set(_code, sure=True)
+                self._refresh_status_strip()
+            except Exception as _e:
+                print(f"[Config] Language update failed: {_e}")
 
         color_changed = False
         if ui_color:

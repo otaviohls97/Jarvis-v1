@@ -212,6 +212,38 @@ class DashboardPhoneApiTests(unittest.TestCase):
             self.assertEqual(self.client.delete(f"/api/phone/routines/{rid}", headers=headers).status_code, 200)
             self.assertEqual(self.client.delete(f"/api/phone/taught/{tid}", headers=headers).status_code, 200)
 
+    def test_languages_endpoint_syncs_all_voice_languages(self):
+        from core import language as conv_lang, speech_languages
+        from memory import config_manager
+
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key}
+        self.assertEqual(self.client.get("/api/phone/languages").status_code, 401)
+
+        with mock.patch.object(config_manager, "update_config") as mock_upd, \
+             mock.patch.object(config_manager, "load_api_keys", return_value={"ui_language": "pt"}), \
+             mock.patch.object(conv_lang, "_set") as mock_set:
+            res = self.client.get("/api/phone/languages", headers=headers)
+            self.assertEqual(res.status_code, 200)
+            codes = [item["code"] for item in res.json()["languages"]]
+            self.assertEqual(len(codes), len(speech_languages.DEFAULT_CODES))
+            self.assertIn("pt", codes)
+            self.assertIn("en", codes)
+            self.assertIn("es", codes)
+            self.assertIn("ja", codes)
+
+            # Reject unsupported code
+            self.assertEqual(
+                self.client.post("/api/phone/language", headers=headers, json={"code": "zz"}).status_code,
+                400,
+            )
+
+            # Valid code updates BOTH ui_language and conversation_language
+            upd = self.client.post("/api/phone/language", headers=headers, json={"code": "es"})
+            self.assertEqual(upd.status_code, 200)
+            mock_upd.assert_called_once_with(ui_language="es", conversation_language="es")
+            mock_set.assert_called_once_with("es", sure=True)
+
     def test_phone_command_rejects_evil_relayed_origin(self):
         key = phone_link.pair()
         resp = self.client.post(
