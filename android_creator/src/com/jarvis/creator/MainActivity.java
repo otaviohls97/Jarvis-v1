@@ -19,6 +19,8 @@ import android.database.Cursor;
 import android.hardware.biometrics.BiometricPrompt;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -75,6 +77,7 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -93,6 +96,12 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private TextToSpeech offlineTts;
     private volatile boolean offlineTtsReady = false;
+    private AudioManager audioManager;
+    private AudioAttributes assistantAudioAttrs;
+    private AudioFocusRequest duckFocusRequest;
+    private boolean audioDucked = false;
+    private final android.os.Handler audioHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable duckSafetyRunnable = this::restoreAudio;
     private SpeechRecognizer offlineStt;
     private android.content.BroadcastReceiver bgCommandReceiver;
 
@@ -100,11 +109,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true);
-            setTurnScreenOn(true);
-        }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            assistantAudioAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build();
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF07090F);
@@ -182,12 +194,36 @@ public class MainActivity extends Activity {
 
         requestRuntimePermissions();
         registerBgReceiver();
+        ensureBackgroundServiceIfEnabled();
 
         String saved = prefs.getString(KEY_SERVER_URL, "").trim();
         if (saved.isEmpty()) {
             webView.loadUrl(LAUNCHER_URL);
         } else {
             webView.loadUrl(saved);
+        }
+    }
+
+    private void ensureBackgroundServiceIfEnabled() {
+        try {
+            if (!prefs.getBoolean("bg_listen_enabled", true)) return;
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+            if (JarvisBackgroundService.isRunning()) return;
+            Intent svc = new Intent(this, JarvisBackgroundService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMS) {
+            ensureBackgroundServiceIfEnabled();
         }
     }
 
@@ -1014,8 +1050,10 @@ public class MainActivity extends Activity {
                         selectJarvisVoice(offlineTts, loc);
                         offlineTts.setPitch(0.80f);
                         offlineTts.setSpeechRate(0.93f);
+                        duckAudio();
                         offlineTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "jarvis_offline_utt");
                     } catch (Exception ignored) {
+                        restoreAudio();
                     }
                 });
             });
@@ -1027,6 +1065,8 @@ public class MainActivity extends Activity {
                 try {
                     if (offlineTts != null) offlineTts.stop();
                 } catch (Exception ignored) {
+                } finally {
+                    restoreAudio();
                 }
             });
         }
@@ -1138,6 +1178,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    private synchronized void duckAudio() {
+        if (audioManager == null) return;
+        audioHandler.removeCallbacks(duckSafetyRunnable);
+        audioHandler.postDelayed(duckSafetyRunnable, 22000L);
+        if (audioDucked) return;
+        try {
+            int result;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                duckFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                        .setAudioAttributes(assistantAudioAttrs)
+                        .setAcceptsDelayedFocusGain(false)
+                        .setWillPauseWhenDucked(false)
+                        .setOnAudioFocusChangeListener(change -> {})
+                        .build();
+                result = audioManager.requestAudioFocus(duckFocusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(
+                        change -> {},
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                );
+            }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                audioDucked = true;
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private synchronized void restoreAudio() {
+        audioHandler.removeCallbacks(duckSafetyRunnable);
+        if (audioManager == null || !audioDucked) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && duckFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(duckFocusRequest);
+                duckFocusRequest = null;
+            } else {
+                audioManager.abandonAudioFocus(change -> {});
+            }
+        } catch (Exception ignored) {
+        } finally {
+            audioDucked = false;
+        }
+    }
+
     private void ensureOfflineTts(final Runnable afterReady) {
         if (offlineTts != null && offlineTtsReady) {
             afterReady.run();
@@ -1145,8 +1230,38 @@ public class MainActivity extends Activity {
         }
         offlineTts = new TextToSpeech(this, status -> {
             offlineTtsReady = (status == TextToSpeech.SUCCESS);
-            if (offlineTtsReady && afterReady != null) {
-                runOnUiThread(afterReady);
+            if (offlineTtsReady && offlineTts != null) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && assistantAudioAttrs != null) {
+                        offlineTts.setAudioAttributes(assistantAudioAttrs);
+                    }
+                    offlineTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {
+                            duckAudio();
+                        }
+
+                        @Override
+                        public void onDone(String utteranceId) {
+                            restoreAudio();
+                        }
+
+                        @Override
+                        @Deprecated
+                        public void onError(String utteranceId) {
+                            restoreAudio();
+                        }
+
+                        @Override
+                        public void onError(String utteranceId, int errorCode) {
+                            restoreAudio();
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+                if (afterReady != null) {
+                    runOnUiThread(afterReady);
+                }
             }
         });
     }
@@ -1183,6 +1298,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        restoreAudio();
         if (bgCommandReceiver != null) {
             try { unregisterReceiver(bgCommandReceiver); } catch (Exception ignored) {}
             bgCommandReceiver = null;
