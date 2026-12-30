@@ -1,7 +1,7 @@
 /* Service worker for JARVIS Companion PWA.
  * Caches ONLY the public app shell so API responses, memories, and keys are never cached.
  */
-const CACHE = 'jarvis-phone-shell-v11';
+const CACHE = 'jarvis-phone-shell-v12';
 const SHELL = ['/phone', '/phone.css', '/phone_agent.js', '/phone_live.js', '/phone.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

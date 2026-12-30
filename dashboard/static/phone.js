@@ -78,8 +78,17 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
-  function speakText(text) {
-    if (!prefs.autoSpeak || !('speechSynthesis' in window) || !text) return;
+  function speakText(text, forceSpeak) {
+    if (!text) return;
+    if (!forceSpeak && !prefs.autoSpeak) return;
+    // Prefer native Android offline TTS when inside APK (works with zero internet)
+    if (window.JarvisAndroid && typeof window.JarvisAndroid.speakOffline === 'function') {
+      try {
+        window.JarvisAndroid.speakOffline(String(text), prefs.lang || 'pt-BR');
+        return;
+      } catch (_) {}
+    }
+    if (!('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
@@ -292,6 +301,36 @@
       });
       if (ok) return;
     }
+    // Offline voice fallback on Android APK (SpeechRecognizer -> local Gemma -> offline TTS)
+    if (window.JarvisAndroid && typeof window.JarvisAndroid.startOfflineVoice === 'function' && (!navigator.onLine || !geminiKey)) {
+      if (listening) {
+        try { window.JarvisAndroid.stopOfflineVoice(); } catch (_) {}
+        listening = false;
+        $('core-btn').classList.remove('listening');
+        $('core-label').textContent = 'FALAR';
+        return;
+      }
+      listening = true;
+      $('core-btn').classList.add('listening');
+      $('core-label').textContent = 'OFFLINE';
+      $('core-hint').textContent = 'Ouvindo offline (Gemma local)…';
+      const cbName = '__jarvisOfflineStt_' + Date.now();
+      window[cbName] = (res) => {
+        try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+        listening = false;
+        $('core-btn').classList.remove('listening');
+        $('core-label').textContent = 'FALAR';
+        if (res && res.ok && res.text) {
+          $('core-hint').textContent = 'Processando offline com Gemma…';
+          sendCommand(res.text, { forceSpeak: true });
+        } else {
+          $('core-hint').textContent = (res && res.error) || 'Não entendi. Toque para falar novamente.';
+        }
+      };
+      window.JarvisAndroid.startOfflineVoice(prefs.lang || 'pt-BR', cbName);
+      return;
+    }
+
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       $('core-hint').textContent = 'Ditado por voz não suportado neste navegador.';
@@ -404,9 +443,10 @@
     } catch (_) {}
   }
 
-  async function sendCommand(text) {
+  async function sendCommand(text, opts) {
     const clean = (text || '').trim();
     if (!clean) return;
+    const forceSpeak = Boolean(opts && opts.forceSpeak);
     addMsg('u', clean);
     const agent = window.JarvisMobileAgent;
     const delegatePC = phoneKey ? async (cmd) => {
@@ -418,9 +458,10 @@
         if (res.reply) {
           const tag = res.handledBy === 'gemma-mobile' ? '[Móvel · Gemma] ' :
                       res.handledBy === 'local-mobile' ? '[Móvel · Local] ' :
+                      res.handledBy === 'gemini-mobile' ? '[Gemini] ' :
                       res.handledBy === 'offline-queued' ? '[Fila Offline] ' : '';
           addMsg('j', tag + res.reply);
-          speakText(res.reply);
+          speakText(res.reply, forceSpeak);
         } else if (res.handledBy === 'pc-jarvis') {
           addMsg('sys', 'Delegado ao Jarvis no PC…');
         }

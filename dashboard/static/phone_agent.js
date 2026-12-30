@@ -340,6 +340,26 @@
       }
     }
 
+    // Instant queries from ingested device & other-apps context (works fully offline)
+    if (/notifica[cç][aã]o|notifica[cç][oõ]es|mensagens?\s+recentes?/.test(lower)) {
+      const dc = mem.device_context;
+      const notifs = (dc && Array.isArray(dc.notifications)) ? dc.notifications : [];
+      if (!notifs.length) return 'Nenhuma notificação recente registrada. Verifique se a leitura de notificações está ativa em Ajustes.';
+      return 'Notificações recentes:\n• ' + notifs.slice(0, 6).map((n) => `[${n.app}] ${n.title}: ${n.text}`).join('\n• ');
+    }
+    if (/quais?\s+(?:s[aã]o\s+)?(?:os\s+)?apps?|aplicativos?\s+instalados?/.test(lower)) {
+      const dc = mem.device_context;
+      const apps = (dc && Array.isArray(dc.apps)) ? dc.apps : [];
+      if (!apps.length) return 'Lista de aplicativos ainda não foi atualizada.';
+      return `${dc.apps_count || apps.length} app(s) instalados. Alguns: ` + apps.slice(0, 12).map((a) => a.name).join(', ') + '.';
+    }
+    if (/armazenamento|espa[cç]o\s+livre|mem[oó]ria\s+ram|informa[cç][oõ]es?\s+do\s+celular/.test(lower)) {
+      const dc = mem.device_context;
+      const d = dc && dc.device;
+      if (!d || !d.model) return 'Informações do celular ainda não coletadas.';
+      return `${d.manufacturer || ''} ${d.model} (Android ${d.android_version || ''}) · Bateria ${d.battery_percent ?? '?'}% · RAM livre ${d.ram_free_mb ?? '?'}/${d.ram_total_mb ?? '?'} MB · Armazenamento livre ${d.storage_free_gb ?? '?'}/${d.storage_total_gb ?? '?'} GB.`;
+    }
+
     // Remember locally (will sync to PC automatically)
     const remMatch = clean.match(/(?:lembr(?:e|ar)\s+(?:que|de)?\s*)(.+)/i);
     if (remMatch) {

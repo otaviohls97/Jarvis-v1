@@ -71,8 +71,13 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "jarvis_companion";
@@ -86,6 +91,9 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private SharedPreferences prefs;
+    private TextToSpeech offlineTts;
+    private volatile boolean offlineTtsReady = false;
+    private SpeechRecognizer offlineStt;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -940,5 +948,135 @@ public class MainActivity extends Activity {
             }
             return out.toString();
         }
+
+        // ── Native Offline Voice (Android SpeechRecognizer + TextToSpeech) ───
+
+        @JavascriptInterface
+        public void speakOffline(final String text, final String langTag) {
+            if (text == null || text.trim().isEmpty()) return;
+            runOnUiThread(() -> {
+                ensureOfflineTts(() -> {
+                    try {
+                        if (offlineTts == null || !offlineTtsReady) return;
+                        Locale loc = (langTag != null && !langTag.trim().isEmpty())
+                                ? Locale.forLanguageTag(langTag.replace('_', '-'))
+                                : new Locale("pt", "BR");
+                        offlineTts.setLanguage(loc);
+                        offlineTts.setPitch(0.84f);
+                        offlineTts.setSpeechRate(0.94f);
+                        offlineTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "jarvis_offline_utt");
+                    } catch (Exception ignored) {
+                    }
+                });
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSpeakOffline() {
+            runOnUiThread(() -> {
+                try {
+                    if (offlineTts != null) offlineTts.stop();
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void startOfflineVoice(final String langTag, final String callbackName) {
+            runOnUiThread(() -> {
+                if (!SpeechRecognizer.isRecognitionAvailable(MainActivity.this)) {
+                    emitVoiceResult(callbackName, false, "", "Reconhecimento de voz offline não disponível neste aparelho.");
+                    return;
+                }
+                if (offlineStt != null) {
+                    try { offlineStt.destroy(); } catch (Exception ignored) {}
+                    offlineStt = null;
+                }
+                offlineStt = SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+                offlineStt.setRecognitionListener(new RecognitionListener() {
+                    @Override public void onReadyForSpeech(Bundle params) {}
+                    @Override public void onBeginningOfSpeech() {}
+                    @Override public void onRmsChanged(float rmsdB) {}
+                    @Override public void onBufferReceived(byte[] buffer) {}
+                    @Override public void onEndOfSpeech() {}
+                    @Override public void onPartialResults(Bundle partialResults) {}
+                    @Override public void onEvent(int eventType, Bundle params) {}
+
+                    @Override
+                    public void onError(int error) {
+                        emitVoiceResult(callbackName, false, "", "Erro STT offline (" + error + ")");
+                    }
+
+                    @Override
+                    public void onResults(Bundle results) {
+                        ArrayList<String> matches = results != null
+                                ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                : null;
+                        String transcript = (matches != null && !matches.isEmpty()) ? matches.get(0) : "";
+                        emitVoiceResult(callbackName, !transcript.isEmpty(), transcript, "");
+                    }
+                });
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                String lang = (langTag != null && !langTag.trim().isEmpty()) ? langTag : "pt-BR";
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+                intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                try {
+                    offlineStt.startListening(intent);
+                } catch (Exception e) {
+                    emitVoiceResult(callbackName, false, "", e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopOfflineVoice() {
+            runOnUiThread(() -> {
+                try {
+                    if (offlineStt != null) offlineStt.stopListening();
+                } catch (Exception ignored) {
+                }
+            });
+        }
+    }
+
+    private void ensureOfflineTts(final Runnable afterReady) {
+        if (offlineTts != null && offlineTtsReady) {
+            afterReady.run();
+            return;
+        }
+        offlineTts = new TextToSpeech(this, status -> {
+            offlineTtsReady = (status == TextToSpeech.SUCCESS);
+            if (offlineTtsReady && afterReady != null) {
+                runOnUiThread(afterReady);
+            }
+        });
+    }
+
+    private void emitVoiceResult(String callbackName, boolean ok, String text, String error) {
+        if (callbackName == null || !callbackName.matches("[A-Za-z0-9_$.]+")) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            obj.put("text", text == null ? "" : text);
+            obj.put("error", error == null ? "" : error);
+            invokeJsCallback(callbackName, obj);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (offlineStt != null) {
+            try { offlineStt.destroy(); } catch (Exception ignored) {}
+            offlineStt = null;
+        }
+        if (offlineTts != null) {
+            try { offlineTts.stop(); offlineTts.shutdown(); } catch (Exception ignored) {}
+            offlineTts = null;
+            offlineTtsReady = false;
+        }
+        super.onDestroy();
     }
 }
