@@ -110,6 +110,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!prefs.getBoolean(CreatorSetupActivity.KEY_SETUP_DONE, false)) {
+            startActivity(new Intent(this, CreatorSetupActivity.class));
+            finish();
+            return;
+        }
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             assistantAudioAttrs = new AudioAttributes.Builder()
@@ -1172,6 +1177,33 @@ public class MainActivity extends Activity {
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(i);
                     }
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getCreatorBindingInfo() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("setup_done", prefs.getBoolean(CreatorSetupActivity.KEY_SETUP_DONE, false));
+                o.put("bound_to_pc", prefs.getBoolean(CreatorSetupActivity.KEY_BOUND_PC, false));
+                o.put("name", prefs.getString(CreatorSetupActivity.KEY_CREATOR_NAME, "Criador"));
+                o.put("email", prefs.getString(CreatorSetupActivity.KEY_CREATOR_EMAIL, CreatorSetupActivity.DEFAULT_EMAIL));
+                o.put("has_biometric_key", !prefs.getString(CreatorSetupActivity.KEY_BIO_PUB_PEM, "").isEmpty());
+                o.put("has_api_key", !prefs.getString(CreatorSetupActivity.KEY_API_KEY, "").isEmpty());
+                o.put("server_base_url", prefs.getString(CreatorSetupActivity.KEY_SERVER_BASE, ""));
+                return o.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void reopenCreatorSetup() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(MainActivity.this, CreatorSetupActivity.class));
                 } catch (Exception ignored) {
                 }
             });

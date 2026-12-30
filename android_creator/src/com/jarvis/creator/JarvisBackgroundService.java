@@ -33,13 +33,23 @@ import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Always-on foreground microphone service for Jarvis Creator.
@@ -52,12 +62,16 @@ import java.util.regex.Pattern;
  *   and restores the original volume immediately when speaking finishes.
  * - Operates completely headlessly with the screen off or phone locked; NEVER
  *   turns on the screen or unlocks the device to respond.
+ * - Polls Jarvis PC for decisive fingerprint verification requests and retries
+ *   any pending first-launch Creator binding automatically.
  */
 public class JarvisBackgroundService extends Service {
     public static final String ACTION_BG_COMMAND = "com.jarvis.creator.BG_COMMAND";
     public static final String EXTRA_COMMAND = "command";
     private static final String CHANNEL_ID = "jarvis_creator_bg_channel";
+    private static final String FP_CHANNEL_ID = "jarvis_creator_fp_channel";
     private static final int NOTIF_ID = 4201;
+    private static final long FP_POLL_INTERVAL_MS = 12000L;
 
     private static final int SAMPLE_RATE = 16000;
     private static final int FRAME_MS = 40;
@@ -78,6 +92,15 @@ public class JarvisBackgroundService extends Service {
     private AudioFocusRequest duckFocusRequest;
     private boolean audioDucked = false;
     private final Runnable duckSafetyRunnable = this::restoreAudio;
+    private final Set<String> seenFpRequests = new HashSet<>();
+    private final Runnable fpPollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (stopping || !running) return;
+            new Thread(JarvisBackgroundService.this::pollPcCreatorTasks, "jarvis-fp-poll").start();
+            handler.postDelayed(this, FP_POLL_INTERVAL_MS);
+        }
+    };
 
     private Thread vadThread;
     private volatile boolean vadActive = false;
@@ -122,6 +145,8 @@ public class JarvisBackgroundService extends Service {
             startForeground(NOTIF_ID, notif);
         }
         startPassiveMonitor();
+        handler.removeCallbacks(fpPollRunnable);
+        handler.postDelayed(fpPollRunnable, 3000L);
         return START_STICKY;
     }
 
@@ -139,7 +164,16 @@ public class JarvisBackgroundService extends Service {
             );
             ch.setDescription("Escuta ativa sem pausar música e sem acender a tela.");
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.createNotificationChannel(ch);
+            if (nm != null) {
+                nm.createNotificationChannel(ch);
+                NotificationChannel fpCh = new NotificationChannel(
+                        FP_CHANNEL_ID,
+                        "Verificação de Impressão Digital",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                fpCh.setDescription("Alertas decisivos do Jarvis PC solicitando impressão digital do criador.");
+                nm.createNotificationChannel(fpCh);
+            }
         }
     }
 
@@ -649,6 +683,104 @@ public class JarvisBackgroundService extends Service {
         b.setPackage(getPackageName());
         b.putExtra(EXTRA_COMMAND, command);
         sendBroadcast(b);
+    }
+
+    // ── PC Creator binding retry & decisive fingerprint notifications ──────
+
+    private void pollPcCreatorTasks() {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences(CreatorSetupActivity.PREFS, MODE_PRIVATE);
+            String baseUrl = prefs.getString(CreatorSetupActivity.KEY_SERVER_BASE, "").trim();
+            if (baseUrl.isEmpty()) return;
+            String pairingKey = prefs.getString(CreatorSetupActivity.KEY_PAIRING_KEY, "").trim();
+
+            // 1. Retry pending Creator binding payload if onboarding happened offline
+            String pendingBind = prefs.getString(CreatorSetupActivity.KEY_PENDING_BIND, "");
+            if (pendingBind != null && !pendingBind.isEmpty()) {
+                if (CreatorSetupActivity.postBind(baseUrl, pairingKey, pendingBind)) {
+                    prefs.edit()
+                            .remove(CreatorSetupActivity.KEY_PENDING_BIND)
+                            .putBoolean(CreatorSetupActivity.KEY_BOUND_PC, true)
+                            .apply();
+                }
+            }
+
+            // 2. Poll pending decisive fingerprint verification requests from PC
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(baseUrl + "/api/creator/verify-fingerprint/pending");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                if (!pairingKey.isEmpty()) {
+                    conn.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                }
+                if (conn.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    JSONArray reqs = obj.optJSONArray("requests");
+                    if (reqs != null) {
+                        for (int i = 0; i < reqs.length(); i++) {
+                            JSONObject r = reqs.optJSONObject(i);
+                            if (r == null) continue;
+                            String reqId = r.optString("request_id", "");
+                            String challenge = r.optString("challenge", "");
+                            String reason = r.optString("reason", "Confirmação biométrica necessária.");
+                            String actionName = r.optString("action_name", "");
+                            if (!reqId.isEmpty() && !challenge.isEmpty()) {
+                                boolean isNew;
+                                synchronized (seenFpRequests) {
+                                    isNew = seenFpRequests.add(reqId);
+                                }
+                                if (isNew) {
+                                    showFingerprintNotification(reqId, challenge, reason, actionName);
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showFingerprintNotification(String requestId, String challenge, String reason, String actionName) {
+        try {
+            Intent confirm = new Intent(this, FingerprintConfirmActivity.class);
+            confirm.putExtra(FingerprintConfirmActivity.EXTRA_REQUEST_ID, requestId);
+            confirm.putExtra(FingerprintConfirmActivity.EXTRA_CHALLENGE, challenge);
+            confirm.putExtra(FingerprintConfirmActivity.EXTRA_REASON, reason);
+            confirm.putExtra(FingerprintConfirmActivity.EXTRA_ACTION_NAME, actionName);
+            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, requestId.hashCode(), confirm, piFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, FP_CHANNEL_ID)
+                    : new Notification.Builder(this);
+            String title = actionName.isEmpty()
+                    ? "Jarvis PC: Confirme sua Impressão Digital"
+                    : "Jarvis PC: " + actionName;
+            b.setContentTitle(title)
+                    .setContentText(reason)
+                    .setSmallIcon(R.drawable.ic_jarvis)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(requestId.hashCode(), b.build());
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

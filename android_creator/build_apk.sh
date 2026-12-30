@@ -46,9 +46,7 @@ javac --release 8 \
   -cp "$PLATFORM" \
   -d "$WORK/classes" \
   "$WORK/gen/com/jarvis/creator/R.java" \
-  "$ROOT/src/com/jarvis/creator/MainActivity.java" \
-  "$ROOT/src/com/jarvis/creator/JarvisNotificationListener.java" \
-  "$ROOT/src/com/jarvis/creator/JarvisBackgroundService.java"
+  "$ROOT"/src/com/jarvis/creator/*.java
 
 echo "[4/6] Converting bytecode to DEX with d8..."
 "$D8" --min-api 26 --lib "$PLATFORM" --output "$WORK/apk" \

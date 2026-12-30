@@ -929,6 +929,181 @@ def build_phone_router(
             "synced_at": synced_at,
         })
 
+    # ── Creator identity binding & decisive fingerprint approval ──────────────
+
+    @router.get("/api/creator/status")
+    async def creator_status_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import creator_identity
+
+        return JSONResponse({"ok": True, **creator_identity.public_status()})
+
+    @router.post("/api/creator/bind")
+    async def creator_bind_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        import base64
+        from core import access_levels, creator_identity, security_gate, voice_id
+
+        cid = _client_id(req)
+        content_type = (req.headers.get("content-type") or "").lower()
+        audio = None
+        embedding = None
+        user_id = "creator"
+        name = "Criador"
+        email = creator_identity.DEFAULT_CREATOR_EMAIL
+        device_id = cid
+        bio_pub = ""
+        gemini_key = ""
+        challenge = ""
+        signature_b64 = ""
+
+        if "multipart/form-data" in content_type:
+            form = await req.form()
+            user_id = str(form.get("user_id") or "creator").strip()
+            name = str(form.get("name") or "Criador").strip()
+            email = str(form.get("email") or creator_identity.DEFAULT_CREATOR_EMAIL).strip()
+            device_id = str(form.get("device_id") or cid).strip()
+            bio_pub = str(form.get("biometric_public_key_pem") or form.get("biometric_public_key") or "").strip()
+            gemini_key = str(form.get("gemini_api_key") or form.get("api_key") or "").strip()
+            challenge = str(form.get("challenge") or "").strip()
+            signature_b64 = str(form.get("signature_b64") or "").strip()
+            upload = form.get("file") or form.get("audio")
+            if upload is not None and hasattr(upload, "read"):
+                raw_bytes = await upload.read()
+                if raw_bytes:
+                    audio = voice_id.audio_from_bytes(raw_bytes)
+            emb_str = str(form.get("embedding") or "").strip()
+            if emb_str:
+                embedding = json.loads(emb_str)
+        else:
+            body, err = await _parse_json_object(req)
+            if err:
+                return err
+            user_id = str(body.get("user_id") or "creator").strip()
+            name = str(body.get("name") or "Criador").strip()
+            email = str(body.get("email") or creator_identity.DEFAULT_CREATOR_EMAIL).strip()
+            device_id = str(body.get("device_id") or cid).strip()
+            bio_pub = str(body.get("biometric_public_key_pem") or body.get("biometric_public_key") or "").strip()
+            gemini_key = str(body.get("gemini_api_key") or body.get("api_key") or "").strip()
+            challenge = str(body.get("challenge") or "").strip()
+            signature_b64 = str(body.get("signature_b64") or "").strip()
+            if body.get("audio_b64"):
+                try:
+                    raw_bytes = base64.b64decode(str(body["audio_b64"]))
+                    audio = voice_id.audio_from_bytes(raw_bytes)
+                except Exception:
+                    return JSONResponse({"ok": False, "error": "Invalid audio_b64"}, status_code=400)
+            if body.get("embedding") is not None:
+                embedding = body.get("embedding")
+
+        # Once bound, fail-closed unless caller holds Level 5 session or valid creator fingerprint signature
+        if creator_identity.is_bound():
+            active = _active_rbac_session(req)
+            has_l5 = bool(active is not None and active.level >= int(access_levels.AccessLevel.LEVEL_5))
+            has_fp_sig = bool(
+                challenge and signature_b64 and creator_identity.verify_creator_signature(challenge, signature_b64)
+            )
+            if not has_l5 and not has_fp_sig:
+                security_gate.audit(
+                    "creator_rebind_denied",
+                    client_id=cid,
+                    allowed=False,
+                    detail="Creator already bound; Level 5 or valid fingerprint signature required",
+                )
+                return JSONResponse(
+                    {"ok": False, "error": "Criador já vinculado. Exige sessão Nível 5 ou digital do criador."},
+                    status_code=403,
+                )
+
+        try:
+            result = creator_identity.bind_creator(
+                user_id=user_id,
+                name=name,
+                email=email,
+                device_id=device_id,
+                audio=audio,
+                embedding=embedding,
+                biometric_public_key_pem=bio_pub,
+                gemini_api_key=gemini_key,
+                client_id=cid,
+                actor_user_id="creator_apk",
+            )
+            return JSONResponse({"ok": True, **result})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @router.post("/api/creator/verify-fingerprint/request")
+    async def creator_fp_request_ep(req: Request):
+        if not (_is_local_or_admin(req) or _require_level_5(req) or _phone_auth(req)):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import creator_identity
+
+        reason = str(body.get("reason") or "Confirmação de impressão digital solicitada pelo Jarvis PC.").strip()
+        action_name = str(body.get("action_name") or body.get("action") or "").strip()
+        ttl_secs = float(body.get("ttl_secs") or creator_identity.DEFAULT_FP_TTL_SECS)
+        send_email = bool(body.get("send_email", True))
+        created = creator_identity.request_fingerprint_verification(
+            reason,
+            action_name=action_name,
+            client_id=_client_id(req),
+            ttl_secs=ttl_secs,
+            send_email=send_email,
+        )
+        return JSONResponse({"ok": True, "request": created})
+
+    @router.get("/api/creator/verify-fingerprint/pending")
+    async def creator_fp_pending_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import creator_identity
+
+        return JSONResponse({"ok": True, "requests": creator_identity.list_pending_verifications()})
+
+    @router.post("/api/creator/verify-fingerprint/respond")
+    async def creator_fp_respond_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import creator_identity
+
+        request_id = str(body.get("request_id") or "").strip()
+        approved = bool(body.get("approved"))
+        signature_b64 = str(body.get("signature_b64") or body.get("signature") or "").strip()
+        if not request_id:
+            return JSONResponse({"ok": False, "error": "request_id is required"}, status_code=400)
+        res = creator_identity.respond_fingerprint_verification(
+            request_id,
+            approved=approved,
+            signature_b64=signature_b64,
+            client_id=_client_id(req),
+        )
+        code = 200 if res.get("ok") else (404 if res.get("status") == "not_found" else 401)
+        return JSONResponse(res, status_code=code)
+
+    @router.get("/api/creator/verify-fingerprint/{request_id}")
+    async def creator_fp_status_ep(req: Request, request_id: str):
+        if not (_phone_auth(req) or _is_local_or_admin(req)):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import creator_identity
+
+        info = creator_identity.get_verification(request_id)
+        if not info:
+            return JSONResponse({"ok": False, "error": "Solicitação não encontrada."}, status_code=404)
+        return JSONResponse({"ok": True, "request": info})
+
     @router.get("/api/phone/auth/levels")
     async def phone_auth_levels(req: Request):
         if not _phone_auth(req):
