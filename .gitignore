@@ -24,6 +24,8 @@ integrations/meowcaller/.build-work/
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
+memory/phone_routines.json
+memory/phone_taught.json
 memory/telegram_calls/
 memory/telegram_call_media/
 memory/*.db

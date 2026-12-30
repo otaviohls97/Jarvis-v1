@@ -61,6 +61,8 @@ class DashboardPhoneApiTests(unittest.TestCase):
     def test_pwa_shell_routes_load_without_key(self):
         for route, expected_ct in (
             ("/phone", "text/html"),
+            ("/phone.css", "text/css"),
+            ("/phone.js", "javascript"),
             ("/manifest.webmanifest", "application/manifest+json"),
             ("/sw.js", "javascript"),
             ("/icon.svg", "image/svg+xml"),
@@ -70,11 +72,21 @@ class DashboardPhoneApiTests(unittest.TestCase):
             self.assertIn(expected_ct, resp.headers.get("content-type", ""))
 
     def test_phone_api_rejects_missing_or_wrong_key(self):
-        self.assertEqual(self.client.get("/api/phone/status").status_code, 401)
-        self.assertEqual(
-            self.client.get("/api/phone/status", headers={"X-Jarvis-Phone": "wrong"}).status_code,
-            401,
-        )
+        for method, path in (
+            ("get", "/api/phone/status"),
+            ("get", "/api/phone/memory"),
+            ("get", "/api/phone/history"),
+            ("get", "/api/phone/routines"),
+            ("get", "/api/phone/taught"),
+            ("get", "/api/phone/brief"),
+            ("get", "/api/phone/tasks"),
+        ):
+            self.assertEqual(getattr(self.client, method)(path).status_code, 401, path)
+            self.assertEqual(
+                getattr(self.client, method)(path, headers={"X-Jarvis-Phone": "wrong"}).status_code,
+                401,
+                path,
+            )
         self.assertEqual(
             self.client.post("/api/phone/command", json={"text": "hi"}).status_code,
             401,
@@ -90,6 +102,7 @@ class DashboardPhoneApiTests(unittest.TestCase):
         st = self.client.get("/api/phone/status", headers=headers)
         self.assertEqual(st.status_code, 200)
         self.assertTrue(st.json()["paired"])
+        self.assertEqual(st.json()["memory_location"], "jarvis-pc")
 
         cmd = self.client.post("/api/phone/command", headers=headers, json={"text": "status"})
         self.assertEqual(cmd.status_code, 200)
@@ -114,6 +127,90 @@ class DashboardPhoneApiTests(unittest.TestCase):
         # Local unpair revokes access immediately
         self.assertEqual(self.client.post("/api/phone/unpair").status_code, 200)
         self.assertEqual(self.client.get("/api/phone/status", headers=headers).status_code, 401)
+
+    def test_memory_routines_taught_history_and_brief_all_on_pc(self):
+        from dashboard import phone_api
+        from memory import memory_manager
+
+        tmp = Path(self._tmp.name)
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key}
+
+        with mock.patch.object(memory_manager, "MEMORY_PATH", tmp / "long_term.json"), \
+             mock.patch.object(memory_manager, "_sync_associative_memory", return_value=None), \
+             mock.patch.object(phone_api, "ROUTINES_FILE", tmp / "routines.json"), \
+             mock.patch.object(phone_api, "TAUGHT_FILE", tmp / "taught.json"):
+            # Memory save blocks secrets
+            bad = self.client.post(
+                "/api/phone/memory",
+                headers=headers,
+                json={"category": "notes", "key": "api", "value": "sk-1234567890abcdefghijklmnop"},
+            )
+            self.assertEqual(bad.status_code, 400)
+
+            # Memory CRUD
+            ok = self.client.post(
+                "/api/phone/memory",
+                headers=headers,
+                json={"category": "notes", "key": "estacionamento", "value": "nível 3"},
+            )
+            self.assertEqual(ok.status_code, 200)
+            listed = self.client.get("/api/phone/memory?q=nível", headers=headers)
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual(len(listed.json()["items"]), 1)
+            self.assertEqual(listed.json()["items"][0]["key"], "estacionamento")
+
+            # Routines CRUD + run
+            rt = self.client.post(
+                "/api/phone/routines",
+                headers=headers,
+                json={"name": "Cinema", "trigger": "modo cinema", "steps": ["volume 40", "abrir Netflix"]},
+            )
+            self.assertEqual(rt.status_code, 200)
+            rid = rt.json()["routine"]["id"]
+            ran = self.client.post(f"/api/phone/routines/{rid}/run", headers=headers)
+            self.assertEqual(ran.status_code, 200)
+            self.assertEqual(ran.json()["steps"], 2)
+            self.assertEqual(self.srv._command_queue.get_nowait(), "volume 40")
+            self.assertEqual(self.srv._command_queue.get_nowait(), "abrir Netflix")
+
+            # Taught tasks CRUD + secret rejection + run
+            bad_tt = self.client.post(
+                "/api/phone/taught",
+                headers=headers,
+                json={"name": "Login", "steps": ["digitar senha: mysecretpassword"]},
+            )
+            self.assertEqual(bad_tt.status_code, 400)
+
+            tt = self.client.post(
+                "/api/phone/taught",
+                headers=headers,
+                json={"name": "Tema escuro", "app": "Configurações", "steps": "Abrir Aparência\nAtivar escuro"},
+            )
+            self.assertEqual(tt.status_code, 200)
+            tid = tt.json()["task"]["id"]
+            self.assertEqual(self.client.post(f"/api/phone/taught/{tid}/run", headers=headers).status_code, 200)
+            self.assertIn("Tema escuro", self.srv._command_queue.get_nowait())
+
+            # Brief reflects PC-stored counts
+            brief = self.client.get("/api/phone/brief", headers=headers)
+            self.assertEqual(brief.status_code, 200)
+            self.assertEqual(brief.json()["counts"]["memories"], 1)
+            self.assertEqual(brief.json()["counts"]["routines"], 1)
+            self.assertEqual(brief.json()["counts"]["taught"], 1)
+
+            # History sync & clear
+            self.srv._history.append({"type": "jarvis", "text": "Olá!"})
+            h = self.client.get("/api/phone/history", headers=headers)
+            self.assertEqual(h.status_code, 200)
+            self.assertEqual(h.json()["history"][0]["text"], "Olá!")
+            self.assertEqual(self.client.delete("/api/phone/history", headers=headers).status_code, 200)
+            self.assertEqual(self.srv._history, [])
+
+            # Cleanup deletes
+            self.assertEqual(self.client.delete("/api/phone/memory/notes/estacionamento", headers=headers).status_code, 200)
+            self.assertEqual(self.client.delete(f"/api/phone/routines/{rid}", headers=headers).status_code, 200)
+            self.assertEqual(self.client.delete(f"/api/phone/taught/{tid}", headers=headers).status_code, 200)
 
     def test_phone_command_rejects_evil_relayed_origin(self):
         key = phone_link.pair()
@@ -152,6 +249,8 @@ class DashboardPhoneApiTests(unittest.TestCase):
 
     def test_sw_and_phone_page_disable_stale_http_cache(self):
         self.assertEqual(self.client.get("/phone").headers.get("cache-control"), "no-cache")
+        self.assertEqual(self.client.get("/phone.css").headers.get("cache-control"), "no-cache")
+        self.assertEqual(self.client.get("/phone.js").headers.get("cache-control"), "no-cache")
         self.assertEqual(self.client.get("/sw.js").headers.get("cache-control"), "no-cache")
 
     def test_rapid_snapshots_do_not_overwrite_each_other(self):
