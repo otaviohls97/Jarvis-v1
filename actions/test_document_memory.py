@@ -115,7 +115,7 @@ class DocumentMemoryTests(unittest.TestCase):
             memory.remember(secret)
         with patch.object(local_file_search, "_DB_PATH", self.root / "files.sqlite3"), \
              patch.object(local_file_search, "_mounted_roots", return_value=[self.root]):
-            found = local_file_search.local_file_search({"action": "search", "query": "uniquesecretphrase"})
+            local_file_search.local_file_search({"action": "search", "query": "uniquesecretphrase"})
             memory._queue.join()
         with sqlite3.connect(self.root / "files.sqlite3") as db:
             rows = db.execute("SELECT content FROM files WHERE path=?", (str(secret),)).fetchall()

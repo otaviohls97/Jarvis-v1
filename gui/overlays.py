@@ -573,7 +573,6 @@ class PluginManagerOverlay(QWidget):
         self.adjustSize()
 
     def sizeHint(self):
-        from PyQt6.QtCore import QSize
         return QSize(self._OW, 16 + 40 + getattr(self, "_rows_h", 30) + 50 + 16)
 
     def _build_row(self, p: dict) -> QHBoxLayout:
@@ -1154,9 +1153,10 @@ class _MemoryGraphView(QGraphicsView):
         rows = (len(nodes) + columns - 1) // columns
         self._scene.setSceneRect(0, 0, columns * x_gap, max(100, rows * y_gap))
         if nodes:
+            rect = self._scene.sceneRect()
             QTimer.singleShot(
-                0, lambda rect=self._scene.sceneRect():
-                self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio))
+                0, lambda _rect=rect:
+                self.fitInView(_rect, Qt.AspectRatioMode.KeepAspectRatio))
         else:
             message = self._scene.addText("No local memories yet.")
             message.setDefaultTextColor(QColor(C.TEXT_MED))

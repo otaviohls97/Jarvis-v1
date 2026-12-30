@@ -163,11 +163,11 @@ def main() -> None:
         box: dict = {}
         before = len(qt_messages)
 
-        def call():
+        def call(_box=box, _rec=rec, _params=params, _player=player):
             try:
-                box["value"] = _call_run(rec.run, params, player, None)
+                _box["value"] = _call_run(_rec.run, _params, _player, None)
             except BaseException:
-                box["error"] = traceback.format_exc(limit=8)[-1800:]
+                _box["error"] = traceback.format_exc(limit=8)[-1800:]
 
         t0 = time.monotonic()
         _trace("RUN", rel)

@@ -137,8 +137,8 @@ def _mounted_roots() -> list[Path]:
 def _walk_files(roots: list[Path], limit: int, warnings: list[str] | None = None):
     seen = 0
     for root in roots:
-        def onerror(exc):
-            message = f"Cannot scan {getattr(exc, 'filename', root)}: {exc}"
+        def onerror(exc, _root=root):
+            message = f"Cannot scan {getattr(exc, 'filename', _root)}: {exc}"
             print(f"[File search] {message}")
             if warnings is not None and len(warnings) < 12:
                 warnings.append(message)

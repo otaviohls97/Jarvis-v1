@@ -232,6 +232,7 @@
 
     let phoneKey = '';
     let ws = null;
+    let wsTimer = null;
     let recognition = null;
     let listening = false;
 
@@ -288,22 +289,40 @@
       }
     }
 
+    function disconnectWS() {
+      if (wsTimer) { clearTimeout(wsTimer); wsTimer = null; }
+      if (ws) {
+        const prev = ws;
+        ws = null;
+        prev.onclose = null;
+        try { prev.close(); } catch (_) {}
+      }
+    }
+
     function connectWS() {
       if (!phoneKey) return;
-      if (ws) { try { ws.close(); } catch (_) {} }
+      disconnectWS();
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = proto + '//' + window.location.host + '/ws?phone_key=' + encodeURIComponent(phoneKey);
       try {
-        ws = new WebSocket(url);
-        ws.onmessage = (ev) => {
+        const sock = new WebSocket(url);
+        ws = sock;
+        sock.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
             if (msg.type === 'jarvis' && msg.text) addMsg('j', msg.text);
             else if (msg.type === 'sys' && msg.text) addMsg('sys', msg.text);
           } catch (_) {}
         };
-        ws.onclose = () => {
-          setTimeout(() => { if (phoneKey) connectWS(); }, 4000);
+        sock.onclose = (ev) => {
+          if (ws !== sock) return;
+          ws = null;
+          if (ev && ev.code === 4001) {
+            setStatus('error', 'REVOGADO');
+            showPair('Sessão revogada pelo PC. Conecte novamente.');
+            return;
+          }
+          wsTimer = setTimeout(() => { if (phoneKey) connectWS(); }, 4000);
         };
       } catch (_) {}
     }
@@ -350,6 +369,7 @@
     }
 
     function showPair(errText) {
+      disconnectWS();
       appView.classList.remove('active');
       pairView.classList.add('active');
       const errEl = document.getElementById('pair-error');
@@ -437,7 +457,7 @@
     document.getElementById('forget-key-btn').onclick = () => {
       localStorage.removeItem(KEY_STORAGE);
       phoneKey = '';
-      if (ws) { try { ws.close(); } catch (_) {} }
+      disconnectWS();
       settingsModal.classList.remove('open');
       setStatus('', 'OFFLINE');
       showPair('');

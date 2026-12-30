@@ -23,7 +23,8 @@ class DashboardAuthTests(unittest.TestCase):
         raw = bytearray(base64.b64decode(enc))
         raw[-1] ^= 0x01
         tampered = base64.b64encode(bytes(raw)).decode("ascii")
-        with self.assertRaises(Exception):
+        from cryptography.exceptions import InvalidTag
+        with self.assertRaises((InvalidTag, ValueError)):
             auth.decrypt_payload(key, tampered)
 
     def test_login_throttle_backoff_and_clear(self):
@@ -126,6 +127,49 @@ class DashboardPhoneApiTests(unittest.TestCase):
             json={"text": "run something"},
         )
         self.assertEqual(resp.status_code, 403)
+
+    def test_invalid_json_and_empty_snapshot_return_400_not_500(self):
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key, "Content-Type": "application/json"}
+        self.assertEqual(
+            self.client.post("/api/phone/command", headers=headers, content=b"{bad json").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/api/phone/tunnel", headers=headers, content=b"[]").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post("/login", headers={"Content-Type": "application/json"}, content=b"oops").status_code,
+            400,
+        )
+        empty_snap = self.client.post(
+            "/api/phone/snapshot",
+            headers={"X-Jarvis-Phone": key},
+            files={"file": ("empty.jpg", b"", "image/jpeg")},
+        )
+        self.assertEqual(empty_snap.status_code, 400)
+
+    def test_sw_and_phone_page_disable_stale_http_cache(self):
+        self.assertEqual(self.client.get("/phone").headers.get("cache-control"), "no-cache")
+        self.assertEqual(self.client.get("/sw.js").headers.get("cache-control"), "no-cache")
+
+    def test_rapid_snapshots_do_not_overwrite_each_other(self):
+        key = phone_link.pair()
+        headers = {"X-Jarvis-Phone": key}
+        r1 = self.client.post(
+            "/api/phone/snapshot",
+            headers=headers,
+            files={"file": ("same.jpg", b"AAA", "image/jpeg")},
+        )
+        r2 = self.client.post(
+            "/api/phone/snapshot",
+            headers=headers,
+            files={"file": ("same.jpg", b"BBB", "image/jpeg")},
+        )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotEqual(r1.json()["filename"], r2.json()["filename"])
 
 
 if __name__ == "__main__":

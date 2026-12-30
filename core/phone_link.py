@@ -44,7 +44,7 @@ _CLOUDFLARE_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.I)
 _TAILSCALE_AUTH_RE = re.compile(r"https://login\.tailscale\.com/[\w./?=&%-]+")
 _LOCAL_PROXY_RE = re.compile(r"(?:127\.0\.0\.1|localhost):(\d+)/?$")
 
-_cf_lock = threading.Lock()
+_cf_lock = threading.RLock()
 _cf_proc: subprocess.Popen | None = None
 _cf_url: str = ""
 _cf_port: int | None = None
@@ -54,7 +54,10 @@ _cf_log_path: Path | None = None
 # ── Key management ────────────────────────────────────────────────────────────
 
 def paired() -> bool:
-    return KEY_FILE.exists() and bool(KEY_FILE.read_text(encoding="utf-8").strip())
+    try:
+        return KEY_FILE.exists() and bool(KEY_FILE.read_text(encoding="utf-8").strip())
+    except OSError:
+        return False
 
 
 def _write_key_file(value: str) -> None:
@@ -163,7 +166,7 @@ def phone_origin_allowed(
     if not origin_host:
         return False
     req_host = host_of(host)
-    if req_host and origin_host == req_host.strip("[]"):
+    if parsed.scheme in ("http", "https") and req_host and origin_host == req_host.strip("[]"):
         return True
     if relayed and parsed.scheme == "https":
         if origin_host.endswith(".ts.net") or origin_host.endswith(".trycloudflare.com"):
@@ -372,10 +375,11 @@ def start_cloudflared(port: int, timeout: float = 20.0) -> dict[str, Any]:
 
 def stop_cloudflared() -> bool:
     global _cf_proc, _cf_url, _cf_port
-    proc = _cf_proc
-    _cf_proc = None
-    _cf_url = ""
-    _cf_port = None
+    with _cf_lock:
+        proc = _cf_proc
+        _cf_proc = None
+        _cf_url = ""
+        _cf_port = None
     if proc is None:
         return False
     if proc.poll() is None:
@@ -391,12 +395,16 @@ def stop_cloudflared() -> bool:
 
 
 def cloudflared_status() -> dict[str, Any]:
-    running = _cf_proc is not None and _cf_proc.poll() is None
+    with _cf_lock:
+        proc = _cf_proc
+        url = _cf_url
+        port = _cf_port
+    running = proc is not None and proc.poll() is None
     return {
         "installed": shutil.which("cloudflared") is not None,
-        "active": running and bool(_cf_url),
-        "url": _cf_url if running else "",
-        "port": _cf_port if running else None,
+        "active": running and bool(url),
+        "url": url if running else "",
+        "port": port if running else None,
     }
 
 

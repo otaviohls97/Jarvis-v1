@@ -10,12 +10,9 @@ Install deps:  pip install fastapi "uvicorn[standard]" cryptography
 """
 
 import asyncio
-import base64
-import hashlib
 import re
 import secrets
 import socket
-import string
 import threading
 import time
 from pathlib import Path
@@ -31,8 +28,10 @@ except ImportError:
 
 # python-multipart is required for file uploads — optional dependency
 _UPLOAD_OK = False
+_UPLOAD_FILE_DEFAULT = None
 try:
     from fastapi import UploadFile, File as FastAPIFile
+    _UPLOAD_FILE_DEFAULT = FastAPIFile(...)
     _UPLOAD_OK = True
 except Exception:
     pass
@@ -80,8 +79,6 @@ def _get_gemini_key() -> str | None:
         return None
 
 from dashboard.auth import (
-    AES_SALT as _AES_SALT,
-    KDF_ROUNDS as _KDF_ROUNDS,
     KEY_CHARS as _KEY_CHARS,
     LoginThrottle as _Throttle,
     decrypt_payload as _decrypt,
@@ -205,7 +202,7 @@ def _ensure_network_access(*ports: int) -> None:
     macOS   : osascript admin dialog if the Application Firewall is on.
     Linux   : pkexec GUI → sudo -n → prints manual command as fallback.
     """
-    import sys, subprocess, os, tempfile, threading
+    import sys, subprocess, os, tempfile
 
     # ── Windows ──────────────────────────────────────────────────────────────
     if sys.platform == "win32":
@@ -811,7 +808,10 @@ class DashboardServer:
         async def phone_page():
             phone_html = STATIC_DIR / "phone.html"
             if phone_html.exists():
-                return HTMLResponse(phone_html.read_text(encoding="utf-8"))
+                return HTMLResponse(
+                    phone_html.read_text(encoding="utf-8"),
+                    headers={"Cache-Control": "no-cache"},
+                )
             return HTMLResponse("Phone UI not found", status_code=404)
 
         @app.get("/manifest.webmanifest")
@@ -825,7 +825,11 @@ class DashboardServer:
         async def phone_sw():
             path = STATIC_DIR / "sw.js"
             if path.exists():
-                return FileResponse(str(path), media_type="application/javascript")
+                return FileResponse(
+                    str(path),
+                    media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache"},
+                )
             return JSONResponse({"error": "Not found"}, status_code=404)
 
         @app.get("/icon.svg")
@@ -860,7 +864,12 @@ class DashboardServer:
                 relayed=not phone_link.is_local(req.headers),
             ):
                 return JSONResponse({"error": "Origin not allowed"}, status_code=403)
-            body = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"ok": False, "error": "JSON object expected"}, status_code=400)
             text = str(body.get("text") or "").strip()
             if not text:
                 return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
@@ -902,7 +911,12 @@ class DashboardServer:
             if not _is_local_or_admin(req):
                 return JSONResponse({"error": "Forbidden"}, status_code=403)
             from core import phone_link
-            body = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"ok": False, "error": "JSON object expected"}, status_code=400)
             provider = str(body.get("provider") or "tailscale").strip().lower()
             action = str(body.get("action") or "start").strip().lower()
             target_port = SECURE_PORT if self._ssl_enabled() else PORT
@@ -924,16 +938,19 @@ class DashboardServer:
 
         if _UPLOAD_OK:
             @app.post("/api/phone/snapshot")
-            async def phone_snapshot_ep(req: Request, file: UploadFile = FastAPIFile(...)):
+            async def phone_snapshot_ep(req: Request, file: UploadFile = _UPLOAD_FILE_DEFAULT):
                 if not _phone_auth(req):
                     return JSONResponse({"error": "Unauthorized"}, status_code=401)
                 form = await req.form()
                 question = str(form.get("question") or "").strip()
                 safe = _safe_filename(file.filename or "phone_snapshot.jpg")
-                dest = UPLOADS_DIR / f"phone_{int(time.time())}_{safe}"
+                dest = UPLOADS_DIR / f"phone_{time.time_ns()}_{secrets.token_hex(3)}_{safe}"
                 data = await file.read()
+                if not data:
+                    return JSONResponse({"ok": False, "error": "Empty image"}, status_code=400)
                 if len(data) > 25 * 1024 * 1024:
                     return JSONResponse({"error": "Image too large (max 25 MB)"}, status_code=413)
+                UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
                 prompt = question or "Analyze this image sent from my phone."
                 await self._command_queue.put(f"[Phone image: {dest}] {prompt}")
@@ -969,7 +986,12 @@ class DashboardServer:
                               f"{int(wait) + 1} seconds."},
                     status_code=429,
                 )
-            body    = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Invalid JSON body"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"ok": False, "error": "JSON object expected"}, status_code=400)
             entered = str(body.get("pin", "")).strip().upper()
             now     = time.time()
             if entered in self._pending_keys and self._pending_keys[entered] > now:
@@ -1088,7 +1110,12 @@ class DashboardServer:
         async def command(req: Request):
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            body  = await req.json()
+            try:
+                body = await req.json()
+            except Exception:
+                return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"error": "JSON object expected"}, status_code=400)
             token = req.headers.get("authorization", "").removeprefix("Bearer ").strip()
             enc   = body.get("enc", "")
             if enc:
@@ -1148,7 +1175,7 @@ class DashboardServer:
 
         if _UPLOAD_OK:
             @app.post("/api/upload")
-            async def upload_file(req: Request, file: UploadFile = FastAPIFile(...)):
+            async def upload_file(req: Request, file: UploadFile = _UPLOAD_FILE_DEFAULT):
                 if not _auth(req):
                     return JSONResponse({"error": "Unauthorized"}, status_code=401)
 

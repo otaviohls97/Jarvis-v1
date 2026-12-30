@@ -83,7 +83,7 @@ def ensure_ollama_running(timeout: int = 15) -> bool:
             return ok
         except Exception as e:
             print(
-                f"[LLM] Cannot reach OpenAI-compatible server at {url}.\n"
+                f"[LLM] Cannot reach OpenAI-compatible server at {url}: {e}\n"
                 "      Make sure LM Studio / LocalAI / Jan is running and the server is started."
             )
             return False
