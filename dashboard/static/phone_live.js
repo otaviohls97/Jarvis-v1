@@ -223,14 +223,20 @@
         memHint = '\nMemórias recentes: ' + m.memories.slice(0, 8).map((x) => `${x.key}=${x.value}`).join('; ');
       }
     }
+    let synapticHint = '';
+    if (window.JarvisMindMap && typeof window.JarvisMindMap.buildRecallContext === 'function') {
+      synapticHint = window.JarvisMindMap.buildRecallContext('', 8);
+    }
     return (
       'Você é o Jarvis, assistente pessoal por voz rodando diretamente no celular. ' +
       'Adote uma postura calma, serena, educada, refinada e extremamente competente — ' +
       'semelhante ao Jarvis dos filmes do Homem de Ferro. ' +
       'Responda sempre de forma natural, concisa e objetiva em português do Brasil. ' +
+      'Use as memórias sinápticas de sessões anteriores para lembrar preferências, projetos e contexto do usuário. ' +
       'Use as ferramentas disponíveis quando o usuário pedir para abrir apps, ajustar volume, ' +
       'ligar/desligar lanterna, verificar bateria, criar alarme, discar ou salvar memórias.' +
-      memHint
+      memHint +
+      synapticHint
     );
   }
 

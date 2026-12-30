@@ -235,6 +235,7 @@ def build_phone_router(
         ("/phone.css", "phone.css", "text/css", True),
         ("/phone_agent.js", "phone_agent.js", "application/javascript", True),
         ("/phone_live.js", "phone_live.js", "application/javascript", True),
+        ("/phone_mindmap.js", "phone_mindmap.js", "application/javascript", True),
         ("/phone.js", "phone.js", "application/javascript", True),
         ("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json", False),
         ("/sw.js", "sw.js", "application/javascript", True),
@@ -443,6 +444,50 @@ def build_phone_router(
 
         msg = memory_manager.forget(key, category=category)
         return JSONResponse({"ok": True, "message": msg})
+
+    @router.get("/api/phone/memory/graph")
+    async def phone_memory_graph(req: Request, limit: int = 300):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from memory import associative_memory
+
+        cap = max(10, min(1000, int(limit or 300)))
+        nodes = associative_memory.nodes_for_ui()[:cap]
+        ids = {n["id"] for n in nodes}
+        links = [
+            lk for lk in associative_memory.links_for_ui(limit=2000)
+            if lk.get("source_id") in ids and lk.get("target_id") in ids
+        ]
+        return JSONResponse({
+            "ok": True,
+            "nodes": nodes,
+            "links": links,
+            "stats": {"nodes": len(nodes), "links": len(links)},
+        })
+
+    @router.post("/api/phone/memory/learn")
+    async def phone_memory_learn(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        role = str(body.get("role") or "user").strip().lower()
+        if role not in ("user", "assistant"):
+            role = "user"
+        text = str(body.get("text") or "").strip()
+        session_id = str(body.get("session_id") or "mobile").strip()[:80]
+        if not text:
+            return JSONResponse({"ok": False, "error": "text is required"}, status_code=400)
+        if _contains_sensitive_secret(text):
+            return JSONResponse({"ok": True, "skipped": "secret_filtered", "node_id": ""})
+
+        from memory import associative_memory
+
+        node_id = associative_memory.record_turn(role, text[:1200], session_id)
+        return JSONResponse({"ok": True, "node_id": node_id, "role": role, "session_id": session_id})
 
     # ── Routines (stored on Jarvis PC) ────────────────────────────────────────
 

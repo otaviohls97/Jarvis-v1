@@ -76,6 +76,12 @@
     const feed = $('feed');
     feed.appendChild(el);
     feed.scrollTop = feed.scrollHeight;
+    if (window.JarvisMindMap && (kind === 'me' || kind === 'user' || kind === 'ai' || kind === 'jarvis')) {
+      const role = (kind === 'me' || kind === 'user') ? 'user' : 'assistant';
+      try {
+        window.JarvisMindMap.learnFromTurn(role, text, { api: (typeof api === 'function' ? api : null) });
+      } catch (_) {}
+    }
   }
 
   function speakText(text, forceSpeak) {
@@ -758,7 +764,12 @@
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === tab));
     if (tab === 'vision') startCamera(cameraFacing);
     else stopCamera();
-    if (tab === 'memory') { renderSyncSnapshot(); loadMemory($('mem-search').value.trim()); loadTasks(); }
+    if (tab === 'memory') {
+      renderSyncSnapshot();
+      loadMemory($('mem-search').value.trim());
+      loadTasks();
+      renderMindMap(true);
+    }
     if (tab === 'routines') { loadRoutines(); loadTaught(); }
     if (tab === 'settings') { checkStatus(); loadVoiceIdStatus(); loadRbacSession(); }
   }
@@ -1591,6 +1602,24 @@
       }
     };
   }
+
+  async function renderMindMap(syncRemote) {
+    if (!window.JarvisMindMap) return;
+    const canvas = $('mindmap-canvas');
+    const detail = $('mindmap-detail');
+    const filter = ($('mindmap-filter') && $('mindmap-filter').value) || '';
+    if (!canvas) return;
+    if (syncRemote && typeof api === 'function' && phoneKey) {
+      await window.JarvisMindMap.syncFromPC(api).catch(() => {});
+    }
+    window.JarvisMindMap.render(canvas, detail, filter);
+  }
+
+  if ($('mindmap-zoom-in')) $('mindmap-zoom-in').onclick = () => window.JarvisMindMap && window.JarvisMindMap.zoomBy(1.22);
+  if ($('mindmap-zoom-out')) $('mindmap-zoom-out').onclick = () => window.JarvisMindMap && window.JarvisMindMap.zoomBy(0.82);
+  if ($('mindmap-reset')) $('mindmap-reset').onclick = () => window.JarvisMindMap && window.JarvisMindMap.resetView();
+  if ($('mindmap-refresh')) $('mindmap-refresh').onclick = () => renderMindMap(true);
+  if ($('mindmap-filter')) $('mindmap-filter').oninput = () => renderMindMap(false);
 
   if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

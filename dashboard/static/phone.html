@@ -96,6 +96,32 @@
       <div class="scroll-body">
         <div class="card">
           <div class="card-head">
+            <span class="card-title">Mapa Mental Sináptico</span>
+            <div style="display:flex;gap:6px;">
+              <button id="mindmap-zoom-in" class="btn btn-sm">+</button>
+              <button id="mindmap-zoom-out" class="btn btn-sm">−</button>
+              <button id="mindmap-reset" class="btn btn-sm">⌖</button>
+              <button id="mindmap-refresh" class="btn btn-primary btn-sm">Atualizar</button>
+            </div>
+          </div>
+          <div class="card-sub">Todas as conversas, fatos e caminhos aprendidos geram sinapses automaticamente e são lembrados nas próximas sessões.</div>
+          <input id="mindmap-filter" class="input" type="text" placeholder="Filtrar nós e sinapses…" style="margin-bottom:8px;">
+          <canvas id="mindmap-canvas" style="width:100%;height:260px;border-radius:14px;background:#050811;border:1px solid #1e293b;display:block;touch-action:none;"></canvas>
+          <div id="mindmap-detail" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#0b1220;border:1px solid #1e293b;font-size:12px;"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:10px;color:#94a3b8;">
+            <span><b style="color:#38bdf8;">●</b> Identidade</span>
+            <span><b style="color:#34d399;">●</b> Preferências</span>
+            <span><b style="color:#a78bfa;">●</b> Projetos</span>
+            <span><b style="color:#fbbf24;">●</b> Relações</span>
+            <span><b style="color:#f472b6;">●</b> Desejos</span>
+            <span><b style="color:#60a5fa;">●</b> Notas</span>
+            <span><b style="color:#2dd4bf;">●</b> Caminhos</span>
+            <span><b style="color:#94a3b8;">●</b> Conversas</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <span class="card-title">Sincronização Bidirecional (App ⇄ PC)</span>
             <button id="sync-now-btn" class="btn btn-primary btn-sm">Sincronizar</button>
           </div>
@@ -375,6 +401,7 @@
   </div>
 
   <script src="/phone_agent.js"></script>
+  <script src="/phone_mindmap.js"></script>
   <script src="/phone_live.js"></script>
   <script src="/phone.js"></script>
 </body>
