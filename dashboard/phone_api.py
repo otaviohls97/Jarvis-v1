@@ -489,6 +489,111 @@ def build_phone_router(
         node_id = associative_memory.record_turn(role, text[:1200], session_id)
         return JSONResponse({"ok": True, "node_id": node_id, "role": role, "session_id": session_id})
 
+    @router.post("/api/phone/web-search")
+    async def phone_web_search(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        query = str(body.get("query") or "").strip()
+        if not query:
+            return JSONResponse({"ok": False, "error": "query is required"}, status_code=400)
+        max_results = max(1, min(8, int(body.get("max_results") or 5)))
+        learn = bool(body.get("learn", True))
+        session_id = str(body.get("session_id") or "web-search").strip()[:80]
+
+        def _fetch_web_results(q: str, limit: int) -> list[dict[str, str]]:
+            import urllib.parse
+            import urllib.request
+
+            out: list[dict[str, str]] = []
+            # 1. DuckDuckGo Instant Answer API (fast, no key required)
+            try:
+                url = (
+                    "https://api.duckduckgo.com/?q="
+                    + urllib.parse.quote_plus(q)
+                    + "&format=json&no_html=1&skip_disambig=1"
+                )
+                r = urllib.request.Request(url, headers={"User-Agent": "Jarvis/1.0"})
+                with urllib.request.urlopen(r, timeout=8) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                abstract = str(data.get("AbstractText") or "").strip()
+                if abstract:
+                    out.append({
+                        "title": str(data.get("Heading") or q),
+                        "snippet": abstract[:380],
+                        "url": str(data.get("AbstractURL") or ""),
+                        "source": "duckduckgo",
+                    })
+                for topic in (data.get("RelatedTopics") or []):
+                    if len(out) >= limit:
+                        break
+                    if isinstance(topic, dict) and topic.get("Text"):
+                        out.append({
+                            "title": str(topic.get("Text")).split(" - ")[0][:100],
+                            "snippet": str(topic.get("Text"))[:280],
+                            "url": str(topic.get("FirstURL") or ""),
+                            "source": "duckduckgo",
+                        })
+            except Exception:
+                pass
+
+            # 2. Wikipedia PT REST summary fallback when DuckDuckGo returns nothing
+            if not out:
+                try:
+                    wurl = (
+                        "https://pt.wikipedia.org/api/rest_v1/page/summary/"
+                        + urllib.parse.quote(q.replace(" ", "_"))
+                    )
+                    r = urllib.request.Request(wurl, headers={"User-Agent": "Jarvis/1.0"})
+                    with urllib.request.urlopen(r, timeout=8) as resp:
+                        wdata = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    extract = str(wdata.get("extract") or "").strip()
+                    if extract:
+                        page_url = (
+                            wdata.get("content_urls", {}).get("desktop", {}).get("page", "")
+                            if isinstance(wdata.get("content_urls"), dict)
+                            else ""
+                        )
+                        out.append({
+                            "title": str(wdata.get("title") or q),
+                            "snippet": extract[:400],
+                            "url": str(page_url),
+                            "source": "wikipedia-pt",
+                        })
+                except Exception:
+                    pass
+            return out[:limit]
+
+        results = await asyncio.to_thread(_fetch_web_results, query, max_results)
+        summary = " | ".join(
+            f"{r['title']}: {r['snippet']}" for r in results[:3] if r.get("snippet")
+        )[:700]
+        if not summary:
+            summary = f"Não encontrei resultados diretos para '{query}'."
+
+        learned = False
+        if learn and results and not _contains_sensitive_secret(f"{query} {summary}"):
+            from memory import associative_memory
+
+            associative_memory.record_turn(
+                "assistant",
+                f"[Pesquisa web: {query}] {summary}"[:1200],
+                session_id,
+            )
+            learned = True
+
+        return JSONResponse({
+            "ok": True,
+            "query": query,
+            "results": results,
+            "summary": summary,
+            "learned": learned,
+        })
+
     # ── Routines (stored on Jarvis PC) ────────────────────────────────────────
 
     @router.get("/api/phone/routines")

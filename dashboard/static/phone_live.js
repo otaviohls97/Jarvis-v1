@@ -161,13 +161,31 @@
           description: 'Consultar os próximos eventos do calendário do celular.',
           parameters: { type: 'OBJECT', properties: { days: { type: 'INTEGER' } } },
         },
+        {
+          name: 'web_search',
+          description: 'Pesquisar informações na internet e aprender automaticamente o resultado na memória sináptica.',
+          parameters: {
+            type: 'OBJECT',
+            properties: { query: { type: 'STRING', description: 'Termo ou pergunta para pesquisar na internet.' } },
+            required: ['query'],
+          },
+        },
       ],
     }];
   }
 
-  function executeLocalTool(name, args) {
+  async function executeLocalTool(name, args) {
     const a = args || {};
     const bridge = window.JarvisAndroid;
+    if (name === 'web_search') {
+      const q = String(a.query || '').trim();
+      if (!q) return 'Informe o que deseja pesquisar.';
+      if (window.JarvisMindMap && typeof window.JarvisMindMap.webSearchAndLearn === 'function') {
+        const res = await window.JarvisMindMap.webSearchAndLearn(q, null);
+        return res.summary || `Nenhum resultado para ${q}.`;
+      }
+      return 'Módulo de busca na internet indisponível.';
+    }
     if (name === 'launch_app') {
       return bridge && bridge.launchApp ? bridge.launchApp(String(a.name || '')) : 'Controle nativo disponível apenas no app Android.';
     }
@@ -353,19 +371,26 @@
         }
 
         if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
-          const responses = [];
-          for (const fc of msg.toolCall.functionCalls) {
-            const result = executeLocalTool(fc.name, fc.args);
-            if (callbacks.onTool) callbacks.onTool(fc.name, result);
-            responses.push({
-              id: fc.id,
-              name: fc.name,
-              response: { result: String(result) },
-            });
-          }
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
-          }
+          (async () => {
+            const responses = [];
+            for (const fc of msg.toolCall.functionCalls) {
+              let result;
+              try {
+                result = await executeLocalTool(fc.name, fc.args);
+              } catch (err) {
+                result = 'Erro ao executar ferramenta: ' + (err && err.message ? err.message : String(err));
+              }
+              if (callbacks.onTool) callbacks.onTool(fc.name, result);
+              responses.push({
+                id: fc.id,
+                name: fc.name,
+                response: { result: String(result) },
+              });
+            }
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
+            }
+          })();
         }
       };
 

@@ -454,6 +454,17 @@
     if (!clean) return;
     const forceSpeak = Boolean(opts && opts.forceSpeak);
     addMsg('u', clean);
+    const webMatch = clean.match(/^(?:pesquis(?:e|ar)|busqu(?:e|ar)|procur(?:e|ar))\s+(?:na\s+(?:internet|web)\s+)?(?:sobre\s+|por\s+)?(.+)$/i);
+    if (webMatch && webMatch[1] && window.JarvisMindMap && typeof window.JarvisMindMap.webSearchAndLearn === 'function') {
+      try {
+        const wres = await window.JarvisMindMap.webSearchAndLearn(webMatch[1].trim(), pcOnline && phoneKey ? api : null);
+        const reply = (wres.learned ? 'Aprendi com a pesquisa: ' : '') + (wres.summary || 'Nenhum resultado encontrado.');
+        addMsg('j', '[Web] ' + reply);
+        if (forceSpeak) speakText(reply, true);
+        renderSyncSnapshot();
+        return;
+      } catch (_) {}
+    }
     const agent = window.JarvisMobileAgent;
     const delegatePC = phoneKey ? async (cmd) => {
       await _sendRawToPC(cmd);

@@ -161,8 +161,9 @@
   function ingestLocalMemoriesAndPaths() {
     let added = 0;
     try {
-      if (window.JarvisPhoneAgent && typeof window.JarvisPhoneAgent.loadMemory === 'function') {
-        const mem = window.JarvisPhoneAgent.loadMemory();
+      const agent = window.JarvisMobileAgent || window.JarvisPhoneAgent;
+      if (agent && (typeof agent.getMemory === 'function' || typeof agent.loadMemory === 'function')) {
+        const mem = typeof agent.getMemory === 'function' ? agent.getMemory() : agent.loadMemory();
         const list = Array.isArray(mem.memories) ? mem.memories : [];
         for (const m of list.slice(0, 80)) {
           if (!m || !m.key || !m.value) continue;
@@ -623,6 +624,105 @@
     zoom = Math.max(0.45, Math.min(2.6, zoom * factor));
   }
 
+  async function webSearchAndLearn(query, apiFn) {
+    const q = String(query || '').trim();
+    if (!q) return { ok: false, query: '', results: [], summary: 'Informe o que deseja pesquisar.', learned: false };
+
+    let results = [];
+    let summary = '';
+
+    // 1. Prefer Jarvis PC web search when connected (also learns into PC associative.sqlite3)
+    if (typeof apiFn === 'function') {
+      try {
+        const pc = await apiFn('/api/phone/web-search', {
+          method: 'POST',
+          body: JSON.stringify({ query: q, max_results: 5, learn: true, session_id: sessionId() }),
+        });
+        if (pc && pc.ok && Array.isArray(pc.results) && pc.results.length) {
+          results = pc.results;
+          summary = String(pc.summary || '');
+        }
+      } catch (_) {}
+    }
+
+    // 2. Direct mobile fallback: DuckDuckGo Instant Answer API
+    if (!results.length) {
+      try {
+        const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`;
+        const resp = await fetch(url);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.AbstractText) {
+            results.push({
+              title: data.Heading || q,
+              snippet: String(data.AbstractText).slice(0, 380),
+              url: data.AbstractURL || '',
+              source: 'duckduckgo',
+            });
+          }
+          for (const topic of (data.RelatedTopics || []).slice(0, 4)) {
+            if (topic && topic.Text) {
+              results.push({
+                title: String(topic.Text).split(' - ')[0].slice(0, 100),
+                snippet: String(topic.Text).slice(0, 260),
+                url: topic.FirstURL || '',
+                source: 'duckduckgo',
+              });
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Direct mobile fallback: Wikipedia PT REST summary
+    if (!results.length) {
+      try {
+        const wurl = `https://pt.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(q.replace(/\s+/g, '_'))}`;
+        const wresp = await fetch(wurl);
+        if (wresp.ok) {
+          const wdata = await wresp.json();
+          if (wdata.extract) {
+            results.push({
+              title: wdata.title || q,
+              snippet: String(wdata.extract).slice(0, 400),
+              url: (wdata.content_urls && wdata.content_urls.desktop && wdata.content_urls.desktop.page) || '',
+              source: 'wikipedia-pt',
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!summary) {
+      summary = results.length
+        ? results.slice(0, 3).map((r) => `${r.title}: ${r.snippet}`).join(' | ').slice(0, 700)
+        : `Não encontrei resultados diretos para "${q}".`;
+    }
+
+    // Learn automatically into mobile synaptic graph & long-term memory
+    let learned = false;
+    if (results.length && !SECRET_RE.test(`${q} ${summary}`)) {
+      const memKey = 'web_' + Math.abs(hashStr(q)).toString(36).slice(0, 6);
+      upsertNode({
+        id: `fact:notes:${memKey}`,
+        category: 'notes',
+        key: `web: ${q.slice(0, 40)}`,
+        value: summary.slice(0, 360),
+        updated: new Date().toISOString(),
+      });
+      learnFromTurn('assistant', `[Pesquisa web: ${q}] ${summary}`, { api: apiFn });
+      try {
+        const agent = window.JarvisMobileAgent || window.JarvisPhoneAgent;
+        if (agent && typeof agent.addMemory === 'function') {
+          agent.addMemory(`web: ${q.slice(0, 36)}`, summary.slice(0, 280), 'notes');
+        }
+      } catch (_) {}
+      learned = true;
+    }
+
+    return { ok: true, query: q, results, summary, learned };
+  }
+
   function stats() {
     const g = loadGraph();
     return { nodes: g.nodes.length, links: g.links.length };
@@ -634,6 +734,7 @@
     buildRecallContext,
     ingestLocalMemoriesAndPaths,
     syncFromPC,
+    webSearchAndLearn,
     render,
     resetView,
     zoomBy,
