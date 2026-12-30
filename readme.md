@@ -1,7 +1,5 @@
-# ⚙️ MARK LVIII (58)
-### The Ultimate Cross-Platform Personal AI Assistant — By FatihMakes
-
-> 📺 **[Watch the full setup video on YouTube](https://www.youtube.com/@FatihMakes)**
+# Jarvis v1
+### The Ultimate Cross-Platform Personal AI Assistant 
 
 A real-time voice AI that can hear, see, speak, and control your computer — on any OS. Supports Windows, macOS, and Linux. Built on the Gemini Live API for native audio streaming, delivering zero subscriptions and total digital autonomy.
 
@@ -9,9 +7,7 @@ A real-time voice AI that can hear, see, speak, and control your computer — on
 
 ## ✨ Overview
 
-Mark LVII gave the assistant work that carries on while you are not watching.
-**Mark LVIII makes it pick the right thing, look the part, and take the plugins
-built for the Academy as they are.**
+
 
 It **reaches for the right tool**. A bench of 110 real requests in seven languages,
 asked of the real Live model with the app's real prompt, found every place the
