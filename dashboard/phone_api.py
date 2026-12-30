@@ -234,6 +234,7 @@ def build_phone_router(
     for route, filename, media_type, no_cache in (
         ("/phone.css", "phone.css", "text/css", True),
         ("/phone_agent.js", "phone_agent.js", "application/javascript", True),
+        ("/phone_live.js", "phone_live.js", "application/javascript", True),
         ("/phone.js", "phone.js", "application/javascript", True),
         ("/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json", False),
         ("/sw.js", "sw.js", "application/javascript", True),

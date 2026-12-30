@@ -247,8 +247,48 @@
     }
   }
 
-  // ── Voice ──
-  function toggleVoice() {
+  // ── Voice (Real-time Gemini Live + SpeechRecognition fallback) ──
+  async function toggleVoice() {
+    if (window.JarvisGeminiLive && window.JarvisGeminiLive.isActive()) {
+      window.JarvisGeminiLive.stop();
+      listening = false;
+      $('core-btn').classList.remove('listening');
+      $('core-label').textContent = 'FALAR';
+      $('core-hint').textContent = 'Sessão Gemini Live encerrada. Toque para falar novamente.';
+      return;
+    }
+    if ((!pcOnline || !phoneKey) && geminiKey && navigator.onLine && window.JarvisGeminiLive) {
+      $('core-hint').textContent = 'Conectando ao Gemini Live (áudio bidirecional)…';
+      const ok = await window.JarvisGeminiLive.start(geminiKey, {
+        onState(st) {
+          if (st === 'listening') {
+            listening = true;
+            $('core-btn').classList.add('listening');
+            $('core-label').textContent = 'LIVE';
+            $('core-hint').textContent = 'Gemini Live ativo! Fale naturalmente — toque para encerrar.';
+            setStatus('online', 'GEMINI LIVE');
+          } else {
+            listening = false;
+            $('core-btn').classList.remove('listening');
+            $('core-label').textContent = 'FALAR';
+          }
+        },
+        onUserText(txt) {
+          addMsg('u', txt);
+        },
+        onText(txt) {
+          addMsg('j', '[Gemini Live] ' + txt);
+        },
+        onTool(name, res) {
+          addMsg('sys', `Ação local (${name}): ${res}`);
+        },
+        onError(err) {
+          addMsg('sys', 'Gemini Live: ' + err);
+          $('core-hint').textContent = err;
+        },
+      });
+      if (ok) return;
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       $('core-hint').textContent = 'Ditado por voz não suportado neste navegador.';
@@ -933,6 +973,68 @@
       };
     }
   }
+
+  function refreshGemmaModelStatus() {
+    const el = $('gemma-dl-status');
+    if (!el) return;
+    if (!window.JarvisAndroid || !window.JarvisAndroid.getGemmaModelStatus) {
+      el.textContent = 'Instalação direta do modelo Gemma disponível no APK Android.';
+      return;
+    }
+    try {
+      const st = JSON.parse(window.JarvisAndroid.getGemmaModelStatus());
+      if (st.downloading) {
+        el.textContent = `Baixando modelo Gemma… ${st.progress || 0}%`;
+      } else if (st.installed) {
+        const mb = ((st.size_bytes || 0) / (1024 * 1024)).toFixed(1);
+        el.textContent = `Instalado: ${st.filename} (${mb} MB).`;
+      } else {
+        el.textContent = 'Nenhum arquivo Gemma baixado neste aparelho ainda. Cole uma URL HTTPS (.gguf/.task) para instalar.';
+      }
+    } catch (_) {
+      el.textContent = 'Não foi possível consultar o modelo Gemma local.';
+    }
+  }
+
+  window.__jarvisGemmaProgress = (ev) => {
+    const el = $('gemma-dl-status');
+    if (!el || !ev) return;
+    if (ev.error) {
+      el.textContent = 'Falha no download: ' + ev.error;
+    } else if (ev.done) {
+      const mb = ((ev.size_bytes || 0) / (1024 * 1024)).toFixed(1);
+      el.textContent = `Gemma instalado com sucesso: ${ev.filename} (${mb} MB)!`;
+    } else if (ev.downloading) {
+      el.textContent = `Baixando modelo Gemma… ${ev.progress || 0}%`;
+    }
+  };
+
+  if ($('gemma-dl-btn')) {
+    $('gemma-dl-btn').onclick = () => {
+      const url = ($('gemma-dl-url') && $('gemma-dl-url').value.trim()) || '';
+      if (!window.JarvisAndroid || !window.JarvisAndroid.downloadGemmaModel) {
+        if ($('gemma-dl-status')) $('gemma-dl-status').textContent = 'Download nativo disponível apenas no APK Android.';
+        return;
+      }
+      if (!url || !url.startsWith('https://')) {
+        if ($('gemma-dl-status')) $('gemma-dl-status').textContent = 'Informe uma URL HTTPS válida (.gguf ou .task).';
+        return;
+      }
+      const fname = url.split('/').pop().split('?')[0] || 'gemma-local.gguf';
+      window.JarvisAndroid.downloadGemmaModel(url, fname);
+    };
+  }
+
+  if ($('gemma-dl-del-btn')) {
+    $('gemma-dl-del-btn').onclick = () => {
+      if (window.JarvisAndroid && window.JarvisAndroid.deleteGemmaModel) {
+        const msg = window.JarvisAndroid.deleteGemmaModel();
+        if ($('gemma-dl-status')) $('gemma-dl-status').textContent = msg;
+      }
+    };
+  }
+
+  refreshGemmaModelStatus();
 
   // Voice ID controls
   if ($('vid-enabled')) {

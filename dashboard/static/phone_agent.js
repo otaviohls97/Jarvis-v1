@@ -286,6 +286,48 @@
     const clean = String(text || '').trim();
     const lower = clean.toLowerCase();
 
+    // Native Android device controls (zero latency, works fully offline)
+    const bridge = window.JarvisAndroid;
+    if (bridge) {
+      if (/(?:lig(?:ar|ue)|acend(?:er|a)|ativ(?:ar|e))\s+(?:a\s+)?lanterna/.test(lower) && bridge.setFlashlight) {
+        return bridge.setFlashlight(true);
+      }
+      if (/(?:deslig(?:ar|ue)|apag(?:ar|ue)|desativ(?:ar|e))\s+(?:a\s+)?lanterna/.test(lower) && bridge.setFlashlight) {
+        return bridge.setFlashlight(false);
+      }
+      const volMatch = lower.match(/volume\s+(?:em|para|no|a)?\s*(\d{1,3})\s*%?/);
+      if (volMatch && bridge.setVolume) {
+        return bridge.setVolume(parseInt(volMatch[1], 10));
+      }
+      if (/(?:qual\s+(?:o\s+)?)?volume\b/.test(lower) && bridge.getVolume) {
+        const v = bridge.getVolume();
+        if (v >= 0) return `Volume de mídia atual: ${v}%.`;
+      }
+      if (/bateria/.test(lower) && bridge.getBatteryInfo) {
+        try {
+          const b = JSON.parse(bridge.getBatteryInfo());
+          if (b.percent >= 0) {
+            return `Bateria do celular em ${b.percent}%${b.charging ? ' (carregando)' : ''}.`;
+          }
+        } catch (_) {}
+      }
+      const alarmMatch = lower.match(/alarme\s+(?:para\s+(?:as\s+)?)?(\d{1,2})[:h](\d{2})?/);
+      if (alarmMatch && bridge.setAlarm) {
+        return bridge.setAlarm(parseInt(alarmMatch[1], 10), parseInt(alarmMatch[2] || '0', 10), 'Alarme Jarvis');
+      }
+      const dialMatch = lower.match(/(?:lig(?:ar|ue)\s+para|discar)\s+([0-9+\-\s()]{4,})/);
+      if (dialMatch && bridge.dialPhone) {
+        return bridge.dialPhone(dialMatch[1]);
+      }
+      const openAppMatch = clean.match(/^(?:abr(?:ir|a)|inici(?:ar|e))\s+(?:o\s+|a\s+)?(?:app\s+|aplicativo\s+)?(.+)$/i);
+      if (openAppMatch && bridge.launchApp) {
+        const target = openAppMatch[1].trim();
+        if (!/(?:arquivo|janela|chrome\s+no\s+pc|no\s+pc|no\s+computador)/i.test(lower)) {
+          return bridge.launchApp(target);
+        }
+      }
+    }
+
     // Remember locally (will sync to PC automatically)
     const remMatch = clean.match(/(?:lembr(?:e|ar)\s+(?:que|de)?\s*)(.+)/i);
     if (remMatch) {

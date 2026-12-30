@@ -204,6 +204,15 @@
           <input id="pref-gemma-model" class="input" type="text" placeholder="gemma3:4b">
           <button id="pref-gemma-save" class="btn btn-primary btn-sm">Salvar agente móvel</button>
           <div id="gemma-cfg-status" class="card-sub"></div>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(148,163,184,.18);display:grid;gap:6px;">
+            <div class="label">Instalar modelo Gemma no celular (offline)</div>
+            <div id="gemma-dl-status" class="card-sub">Verificando modelo local instalado…</div>
+            <input id="gemma-dl-url" class="input" type="url" placeholder="URL HTTPS do modelo .gguf / .task (ex.: Hugging Face)">
+            <div class="btn-row">
+              <button id="gemma-dl-btn" class="btn btn-primary btn-sm">Baixar / Instalar Gemma</button>
+              <button id="gemma-dl-del-btn" class="btn btn-danger btn-sm">Remover modelo</button>
+            </div>
+          </div>
         </div>
 
         <div class="card" id="rbac-card">
@@ -331,6 +340,7 @@
   </div>
 
   <script src="/phone_agent.js"></script>
+  <script src="/phone_live.js"></script>
   <script src="/phone.js"></script>
 </body>
 </html>

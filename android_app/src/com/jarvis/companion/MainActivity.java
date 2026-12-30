@@ -4,15 +4,27 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.AlarmClock;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -35,6 +47,11 @@ import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -358,6 +375,34 @@ public class MainActivity extends Activity {
         }
     }
 
+    private volatile boolean gemmaDownloading = false;
+    private volatile int gemmaProgress = 0;
+
+    private File gemmaDir() {
+        File dir = new File(getFilesDir(), "models/gemma");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private File findInstalledGemmaModel() {
+        File[] files = gemmaDir().listFiles();
+        if (files == null) return null;
+        for (File f : files) {
+            if (f.isFile() && f.length() > 1024 && !f.getName().endsWith(".part")) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    private void emitGemmaEvent(JSONObject payload) {
+        final String js = "try{if(typeof window.__jarvisGemmaProgress==='function'){window.__jarvisGemmaProgress("
+                + payload.toString() + ");}}catch(e){}";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
     private class NativeBridge {
         @JavascriptInterface
         public void connect(String url, String pairingKey) {
@@ -395,6 +440,298 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void signBiometricChallenge(final String challenge, final String callbackName) {
             runOnUiThread(() -> startBiometricSign(challenge, callbackName));
+        }
+
+        // ── Native Android Device Controls ────────────────────────────────────
+
+        @JavascriptInterface
+        public String launchApp(String query) {
+            String q = query == null ? "" : query.trim().toLowerCase();
+            if (q.isEmpty()) return "Nome do app vazio.";
+            try {
+                PackageManager pm = getPackageManager();
+                Intent main = new Intent(Intent.ACTION_MAIN, null);
+                main.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
+                for (ResolveInfo ri : apps) {
+                    String label = String.valueOf(ri.loadLabel(pm)).toLowerCase();
+                    String pkg = ri.activityInfo.packageName.toLowerCase();
+                    if (label.contains(q) || pkg.contains(q)) {
+                        Intent launch = pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(launch);
+                            return "Abrindo " + ri.loadLabel(pm) + ".";
+                        }
+                    }
+                }
+                return "App não encontrado: " + query;
+            } catch (Exception e) {
+                return "Erro ao abrir app: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public int getVolume() {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                return Math.round((cur * 100f) / max);
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @JavascriptInterface
+        public String setVolume(int percent) {
+            try {
+                int p = Math.max(0, Math.min(100, percent));
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                int target = Math.round((p / 100f) * max);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                return "Volume de mídia ajustado para " + p + "%.";
+            } catch (Exception e) {
+                return "Erro ao ajustar volume: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String setFlashlight(boolean on) {
+            try {
+                CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                for (String id : cm.getCameraIdList()) {
+                    CameraCharacteristics cc = cm.getCameraCharacteristics(id);
+                    Boolean hasFlash = cc.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
+                    if (Boolean.TRUE.equals(hasFlash)
+                            && facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                        cm.setTorchMode(id, on);
+                        return on ? "Lanterna ligada." : "Lanterna desligada.";
+                    }
+                }
+                return "Lanterna não disponível neste aparelho.";
+            } catch (Exception e) {
+                return "Erro ao controlar lanterna: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String getBatteryInfo() {
+            try {
+                Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                int level = bi != null ? bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
+                int scale = bi != null ? bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100) : 100;
+                int status = bi != null ? bi.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+                boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+                int pct = (level >= 0 && scale > 0) ? Math.round((level * 100f) / scale) : -1;
+                JSONObject obj = new JSONObject();
+                obj.put("percent", pct);
+                obj.put("charging", charging);
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"percent\":-1,\"charging\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void vibrate(long ms) {
+            try {
+                long dur = Math.max(20, Math.min(2000, ms));
+                Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (v != null && v.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        v.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE));
+                    } else {
+                        v.vibrate(dur);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public String setAlarm(int hour, int minute, String label) {
+            try {
+                Intent i = new Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, Math.max(0, Math.min(23, hour)))
+                        .putExtra(AlarmClock.EXTRA_MINUTES, Math.max(0, Math.min(59, minute)))
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, label == null ? "Alarme Jarvis" : label)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return String.format("Alarme definido para %02d:%02d.", hour, minute);
+            } catch (Exception e) {
+                return "Erro ao criar alarme: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String dialPhone(String number) {
+            try {
+                String clean = number == null ? "" : number.replaceAll("[^0-9+*#]", "");
+                if (clean.isEmpty()) return "Número inválido.";
+                Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + clean));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return "Abrindo discador para " + clean + ".";
+            } catch (Exception e) {
+                return "Erro ao abrir discador: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String openUrl(String url) {
+            try {
+                if (url == null || (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("geo:"))) {
+                    return "URL inválida.";
+                }
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return "Abrindo link.";
+            } catch (Exception e) {
+                return "Erro ao abrir link: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String setClipboard(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("Jarvis", text == null ? "" : text));
+                return "Texto copiado.";
+            } catch (Exception e) {
+                return "Erro ao copiar: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String shareText(String text) {
+            try {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, text == null ? "" : text);
+                Intent chooser = Intent.createChooser(i, "Compartilhar via Jarvis");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+                return "Abrindo compartilhamento.";
+            } catch (Exception e) {
+                return "Erro ao compartilhar: " + e.getMessage();
+            }
+        }
+
+        // ── On-device Gemma Model Manager ─────────────────────────────────────
+
+        @JavascriptInterface
+        public String getGemmaModelStatus() {
+            try {
+                File f = findInstalledGemmaModel();
+                JSONObject obj = new JSONObject();
+                obj.put("installed", f != null);
+                obj.put("filename", f != null ? f.getName() : "");
+                obj.put("size_bytes", f != null ? f.length() : 0L);
+                obj.put("path", f != null ? f.getAbsolutePath() : "");
+                obj.put("downloading", gemmaDownloading);
+                obj.put("progress", gemmaProgress);
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"installed\":false,\"downloading\":false,\"progress\":0}";
+            }
+        }
+
+        @JavascriptInterface
+        public String deleteGemmaModel() {
+            File[] files = gemmaDir().listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile()) f.delete();
+                }
+            }
+            gemmaProgress = 0;
+            return "Modelo Gemma local removido.";
+        }
+
+        @JavascriptInterface
+        public void downloadGemmaModel(final String rawUrl, final String rawName) {
+            if (gemmaDownloading) return;
+            if (rawUrl == null || !rawUrl.startsWith("https://")) {
+                try {
+                    JSONObject err = new JSONObject();
+                    err.put("done", false);
+                    err.put("error", "Informe uma URL HTTPS válida para o modelo Gemma.");
+                    emitGemmaEvent(err);
+                } catch (Exception ignored) {}
+                return;
+            }
+            final String safeName = (rawName == null || rawName.trim().isEmpty())
+                    ? "gemma-local.gguf"
+                    : rawName.replaceAll("[^A-Za-z0-9._-]", "_");
+            gemmaDownloading = true;
+            gemmaProgress = 0;
+            new Thread(() -> {
+                File dest = new File(gemmaDir(), safeName);
+                File part = new File(gemmaDir(), safeName + ".part");
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(rawUrl).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("HTTP " + code);
+                    }
+                    long total = conn.getContentLengthLong();
+                    long done = 0;
+                    int lastPct = -1;
+                    try (InputStream in = conn.getInputStream();
+                         FileOutputStream out = new FileOutputStream(part)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            done += n;
+                            int pct = total > 0 ? (int) Math.min(99, (done * 100L) / total) : 0;
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                gemmaProgress = pct;
+                                JSONObject ev = new JSONObject();
+                                ev.put("downloading", true);
+                                ev.put("progress", pct);
+                                ev.put("bytes", done);
+                                ev.put("total", total);
+                                emitGemmaEvent(ev);
+                            }
+                        }
+                    }
+                    if (!part.renameTo(dest)) {
+                        throw new Exception("Falha ao finalizar arquivo do modelo.");
+                    }
+                    gemmaProgress = 100;
+                    gemmaDownloading = false;
+                    JSONObject ok = new JSONObject();
+                    ok.put("done", true);
+                    ok.put("installed", true);
+                    ok.put("filename", dest.getName());
+                    ok.put("size_bytes", dest.length());
+                    ok.put("progress", 100);
+                    emitGemmaEvent(ok);
+                } catch (Exception e) {
+                    gemmaDownloading = false;
+                    if (part.exists()) part.delete();
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("done", false);
+                        err.put("error", e.getMessage() == null ? "Falha no download" : e.getMessage());
+                        emitGemmaEvent(err);
+                    } catch (Exception ignored) {}
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }, "jarvis-gemma-dl").start();
         }
     }
 }
