@@ -381,11 +381,40 @@
       }
     }
 
-    // 4. Completely offline and Gemma unreachable: queue so nothing is lost
+    // 4. Completely offline from PC and Gemma unavailable: try Gemini with user's own key if online
+    const userGeminiKey = (() => {
+      try { return localStorage.getItem('jarvis_gemini_key') || ''; } catch (_) { return ''; }
+    })();
+    if (userGeminiKey && typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        const r = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(userGeminiKey),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `${buildLocalContext()}\n\n${clean}` }] }],
+            }),
+          }
+        );
+        if (r.ok) {
+          const d = await r.json();
+          const part = d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts && d.candidates[0].content.parts[0];
+          const txt = String((part && part.text) || '').trim();
+          if (txt) {
+            addMobileTask(clean, 'completed', 'gemini-direct');
+            recordEvent(`Gemini respondeu (sem PC): ${clean}`, 'gemini-mobile');
+            return { handledBy: 'gemini-mobile', reply: txt };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 5. No PC, no Gemma, no Gemini: queue so nothing is lost
     enqueuePCCommand(clean);
     return {
       handledBy: 'offline-queued',
-      reply: 'Modo offline: Gemma local não respondeu agora. Salvei o comando na fila e enviarei automaticamente quando conectar ao servidor do Jarvis.',
+      reply: 'Sem conexão com o PC e Gemma local indisponível. Salvei na fila e enviarei automaticamente ao reconectar.',
     };
   }
 

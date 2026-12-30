@@ -837,18 +837,6 @@
         $('gemma-cfg-status').textContent = 'Configurações do agente móvel salvas.';
       };
     }
-    if ($('pref-gemma-test')) {
-      $('pref-gemma-test').onclick = async () => {
-        const el = $('gemma-cfg-status');
-        if (el) el.textContent = 'Testando endpoint Gemma local…';
-        const res = await window.JarvisMobileAgent.probeGemma();
-        if (el) {
-          el.textContent = res.online
-            ? `Gemma online (${res.apiType}) em ${res.url} · modelo: ${res.model}`
-            : `Gemma offline (${res.reason}) em ${res.url || 'não configurado'}`;
-        }
-      };
-    }
   }
 
   // Voice ID controls

@@ -42,6 +42,20 @@
       background: linear-gradient(135deg, #6366f1, #38bdf8);
       color: #05070e; font-size: 14px; font-weight: 800; cursor: pointer;
     }
+    .status {
+      font-size: 12px; color: #94a3b8; text-align: center; min-height: 16px;
+    }
+    .chat-box {
+      display: flex; flex-direction: column; gap: 8px;
+      margin-top: 2px; padding-top: 12px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .chat-log {
+      max-height: 150px; overflow-y: auto; font-size: 12px; line-height: 1.45;
+      color: #cbd5e1; background: rgba(0, 0, 0, 0.3); border-radius: 10px;
+      padding: 8px 10px; white-space: pre-wrap;
+    }
+    .row { display: flex; gap: 6px; }
     .hint { font-size: 11px; color: #64748b; text-align: left; line-height: 1.45; }
     code { color: #7dd3fc; }
   </style>
@@ -50,99 +64,142 @@
   <div class="card">
     <div class="orb"></div>
     <h1>J<em>A</em>RVIS</h1>
-    <p>Toda a memória, histórico, rotinas e IA ficam <strong>no seu computador</strong>. Conecte ao Jarvis:</p>
+    <p id="subtitle">Detectando servidor do Jarvis automaticamente…</p>
 
-    <label for="url">Endereço do PC (Tailscale / Cloudflare / LAN)</label>
-    <input id="url" type="url" placeholder="https://meu-pc.tailnet.ts.net" autocomplete="off">
+    <div id="status" class="status"></div>
 
-    <label for="key">Chave de pareamento (opcional na 2ª vez)</label>
-    <input id="key" type="password" placeholder="Cole a chave exibida em Conexão Remota" autocomplete="off">
-
-    <button id="go">CONECTAR AO JARVIS</button>
-    <button id="offline-btn" style="background:rgba(99,102,241,0.18);color:#e2e8f0;border:1px solid rgba(99,102,241,0.45);">USAR GEMMA OFFLINE</button>
-
-    <div id="gemma-box" style="display:none;flex-direction:column;gap:8px;margin-top:4px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.18);">
-      <label for="gemma-url">Endpoint Gemma local (Ollama / OpenAI)</label>
-      <input id="gemma-url" type="url" value="http://127.0.0.1:11434" autocomplete="off">
-      <label for="gemma-model">Modelo Gemma</label>
-      <input id="gemma-model" type="text" value="gemma3:4b" autocomplete="off">
-      <div id="gemma-log" style="max-height:140px;overflow-y:auto;font-size:12px;line-height:1.45;color:#cbd5e1;background:rgba(0,0,0,0.3);border-radius:10px;padding:8px;white-space:pre-wrap;">Modo offline pronto. Configure o endereço do Gemma local e envie uma tarefa.</div>
-      <div style="display:flex;gap:6px;">
-        <input id="gemma-prompt" type="text" placeholder="Pergunte ou peça uma tarefa offline…" style="flex:1;">
-        <button id="gemma-send" style="width:auto;padding:0 14px;">Enviar</button>
+    <div class="chat-box">
+      <div id="log" class="chat-log">Pronto. Quando sem conexão com o PC, o Jarvis alterna automaticamente para Gemma local ou Gemini.</div>
+      <div class="row">
+        <input id="prompt" type="text" placeholder="Fale ou digite uma mensagem…">
+        <button id="send" style="width:auto;padding:0 14px;">Enviar</button>
       </div>
     </div>
 
-    <div class="hint">
-      No PC, rode:<br>
-      <code>python -m core.phone_link pair --tailscale --port 8000</code><br>
-      ou sem Tailscale:<br>
-      <code>python -m core.phone_link pair --cloudflared --port 8000</code>
-    </div>
+    <details id="cfg-details">
+      <summary style="font-size:12px;color:#94a3b8;cursor:pointer;">Configuração do servidor</summary>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+        <label for="url">Endereço do PC (Tailscale / Cloudflare / LAN)</label>
+        <input id="url" type="url" placeholder="https://meu-pc.tailnet.ts.net" autocomplete="off">
+        <label for="key">Chave de pareamento (opcional na 2ª vez)</label>
+        <input id="key" type="password" placeholder="Cole a chave exibida em Conexão Remota" autocomplete="off">
+        <button id="go">SALVAR E CONECTAR</button>
+        <div class="hint">
+          No PC, rode:<br>
+          <code>python -m core.phone_link pair --tailscale --port 8000</code>
+        </div>
+      </div>
+    </details>
   </div>
   <script>
     const urlInput = document.getElementById('url');
     const keyInput = document.getElementById('key');
-    const gemmaUrl = document.getElementById('gemma-url');
-    const gemmaModel = document.getElementById('gemma-model');
-    const gemmaBox = document.getElementById('gemma-box');
-    const gemmaLog = document.getElementById('gemma-log');
-    const gemmaPrompt = document.getElementById('gemma-prompt');
+    const statusEl = document.getElementById('status');
+    const subtitleEl = document.getElementById('subtitle');
+    const logEl = document.getElementById('log');
+    const promptEl = document.getElementById('prompt');
+    const cfgDetails = document.getElementById('cfg-details');
 
-    if (window.JarvisAndroid && window.JarvisAndroid.getSavedUrl) {
-      urlInput.value = window.JarvisAndroid.getSavedUrl() || '';
-    }
-    try {
-      const savedG = JSON.parse(localStorage.getItem('jarvis_launcher_gemma') || 'null');
-      if (savedG) {
-        if (savedG.url) gemmaUrl.value = savedG.url;
-        if (savedG.model) gemmaModel.value = savedG.model;
+    const GEMMA_URL = 'http://127.0.0.1:11434';
+    const GEMMA_MODEL = 'gemma3:4b';
+
+    function savedUrl() {
+      if (window.JarvisAndroid && window.JarvisAndroid.getSavedUrl) {
+        return (window.JarvisAndroid.getSavedUrl() || '').trim();
       }
-    } catch (_) {}
-
-    function saveGemmaCfg() {
-      try {
-        localStorage.setItem('jarvis_launcher_gemma', JSON.stringify({
-          url: gemmaUrl.value.trim(),
-          model: gemmaModel.value.trim() || 'gemma3:4b',
-        }));
-      } catch (_) {}
+      return '';
     }
 
     function appendLog(prefix, text) {
-      gemmaLog.textContent += (gemmaLog.textContent ? '\n\n' : '') + prefix + text;
-      gemmaLog.scrollTop = gemmaLog.scrollHeight;
+      logEl.textContent += (logEl.textContent ? '\n\n' : '') + prefix + text;
+      logEl.scrollTop = logEl.scrollHeight;
     }
 
-    async function askGemmaOffline(prompt) {
-      const base = gemmaUrl.value.trim().replace(/\/+$/, '');
-      const model = gemmaModel.value.trim() || 'gemma3:4b';
-      saveGemmaCfg();
-      // Try Ollama /api/generate first
+    async function probeAndConnect() {
+      const target = savedUrl();
+      if (!target) {
+        subtitleEl.textContent = 'Configure o endereço do PC uma vez ou converse via Gemma / Gemini.';
+        statusEl.textContent = 'Servidor não configurado · modo autônomo ativo';
+        cfgDetails.open = true;
+        return;
+      }
+      urlInput.value = target;
+      const base = target.replace(/\/phone.*$/, '');
       try {
-        const r = await fetch(base + '/api/generate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, prompt, stream: false }),
-        });
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 3000);
+        const r = await fetch(base + '/manifest.webmanifest', { signal: ctrl.signal, cache: 'no-store' });
+        clearTimeout(t);
         if (r.ok) {
-          const d = await r.json();
-          if (d && d.response) return String(d.response).trim();
+          subtitleEl.textContent = 'Servidor encontrado! Conectando…';
+          statusEl.textContent = 'Online · Jarvis PC';
+          if (window.JarvisAndroid && window.JarvisAndroid.connect) {
+            window.JarvisAndroid.connect(target, '');
+          } else {
+            window.location.href = target;
+          }
+          return;
         }
       } catch (_) {}
-      // Fallback to OpenAI-compatible /v1/chat/completions
-      const r2 = await fetch(base + '/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.4,
-        }),
-      });
-      if (!r2.ok) throw new Error('HTTP ' + r2.status);
-      const d2 = await r2.json();
-      return String(d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content || '').trim();
+      subtitleEl.textContent = 'Servidor indisponível agora. Alternando automaticamente para Gemma / Gemini.';
+      statusEl.textContent = 'Autônomo · reconexão automática ativa';
+    }
+
+    async function askAutonomous(prompt) {
+      // 1. Try local Gemma (Ollama /api/generate)
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 7000);
+        const r = await fetch(GEMMA_URL + '/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: GEMMA_MODEL, prompt, stream: false }),
+          signal: ctrl.signal,
+        });
+        clearTimeout(t);
+        if (r.ok) {
+          const d = await r.json();
+          if (d && d.response) return { src: 'Gemma', text: String(d.response).trim() };
+        }
+      } catch (_) {}
+
+      // 2. Fallback to OpenAI-compatible local Gemma endpoint
+      try {
+        const ctrl2 = new AbortController();
+        const t2 = setTimeout(() => ctrl2.abort(), 7000);
+        const r2 = await fetch(GEMMA_URL + '/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: GEMMA_MODEL, messages: [{ role: 'user', content: prompt }] }),
+          signal: ctrl2.signal,
+        });
+        clearTimeout(t2);
+        if (r2.ok) {
+          const d2 = await r2.json();
+          const txt = d2.choices && d2.choices[0] && d2.choices[0].message && d2.choices[0].message.content;
+          if (txt) return { src: 'Gemma', text: String(txt).trim() };
+        }
+      } catch (_) {}
+
+      // 3. Fallback to Gemini (when online with user BYOK key stored on device)
+      const userKey = (() => { try { return localStorage.getItem('jarvis_gemini_key') || ''; } catch (_) { return ''; } })();
+      if (userKey && navigator.onLine) {
+        const r3 = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + encodeURIComponent(userKey),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          }
+        );
+        if (r3.ok) {
+          const d3 = await r3.json();
+          const part = d3.candidates && d3.candidates[0] && d3.candidates[0].content && d3.candidates[0].content.parts && d3.candidates[0].content.parts[0];
+          if (part && part.text) return { src: 'Gemini', text: String(part.text).trim() };
+        }
+      }
+
+      throw new Error('Gemma local inacessível e sem chave Gemini ativa.');
     }
 
     document.getElementById('go').onclick = () => {
@@ -157,26 +214,26 @@
       }
     };
 
-    document.getElementById('offline-btn').onclick = () => {
-      gemmaBox.style.display = gemmaBox.style.display === 'none' ? 'flex' : 'none';
-    };
-
-    document.getElementById('gemma-send').onclick = async () => {
-      const q = gemmaPrompt.value.trim();
+    document.getElementById('send').onclick = async () => {
+      const q = promptEl.value.trim();
       if (!q) return;
-      gemmaPrompt.value = '';
+      promptEl.value = '';
       appendLog('Você: ', q);
       try {
-        const ans = await askGemmaOffline(q);
-        appendLog('Gemma: ', ans || '(sem resposta)');
+        const ans = await askAutonomous(q);
+        appendLog(ans.src + ': ', ans.text);
       } catch (err) {
-        appendLog('Erro: ', 'Gemma local inacessível (' + err.message + '). Verifique o endpoint.');
+        appendLog('Jarvis: ', err.message);
       }
     };
 
-    gemmaPrompt.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') document.getElementById('gemma-send').click();
+    promptEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('send').click();
     });
+
+    window.addEventListener('online', probeAndConnect);
+    probeAndConnect();
+    setInterval(probeAndConnect, 15000);
   </script>
 </body>
 </html>
