@@ -205,6 +205,22 @@
             <button id="rbac-lock-btn" class="btn btn-danger btn-sm" style="display:none;">Bloquear / Trocar</button>
           </div>
           <div id="rbac-msg" class="card-sub" style="margin-top:4px;"></div>
+          <div id="rbac-byok-box" style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(148,163,184,.18);">
+            <div class="label">Chave individual Google AI (BYOK)</div>
+            <div id="rbac-byok-status" class="card-sub" style="margin-bottom:6px;">
+              Sem sessão ativa. Cada usuário utiliza apenas a própria cota de tokens.
+            </div>
+            <div style="display:grid;gap:6px;">
+              <a class="btn btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="text-align:center;text-decoration:none;">
+                Obter chave gratuita no Google AI Studio ↗
+              </a>
+              <input id="rbac-byok-input" class="input" type="password" autocomplete="off" placeholder="Cole sua gemini_api_key aqui (enviada e cifrada no PC)">
+              <div class="btn-row">
+                <button id="rbac-byok-save-btn" class="btn btn-primary btn-sm">Salvar chave (BYOK)</button>
+                <button id="rbac-byok-remove-btn" class="btn btn-danger btn-sm">Remover chave</button>
+              </div>
+            </div>
+          </div>
           <details id="rbac-enroll-box" style="margin-top:10px;">
             <summary class="label" style="cursor:pointer;">Cadastrar novo usuário (Nível 5 / Inicial)</summary>
             <div style="display:grid;gap:6px;margin-top:8px;">
@@ -217,6 +233,10 @@
                 <option value="5">Nível 5 — Acesso Completo (Criador)</option>
               </select>
               <input id="rbac-new-contacts" class="input" type="text" placeholder="Contatos permitidos Nível 3 (opcional, separados por vírgula)">
+              <input id="rbac-new-api-key" class="input" type="password" autocomplete="off" placeholder="gemini_api_key individual (opcional — BYOK)">
+              <a class="btn btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="text-align:center;text-decoration:none;">
+                Abrir Google AI Studio para gerar chave ↗
+              </a>
               <button id="rbac-enroll-btn" class="btn btn-primary btn-sm">Gravar voz + registrar digital</button>
             </div>
           </details>

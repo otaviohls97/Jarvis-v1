@@ -33,10 +33,11 @@ from core import access_levels, voice_id
 from core.paths import data_dir
 
 AUDIT_LOG_FILE: Path = data_dir() / "logs" / "security_audit.jsonl"
+USER_KEYS_FILE: Path = data_dir() / "config" / "user_api_keys.json"
 CHALLENGE_TTL_SECS = 300  # 5 minutes to complete a triggered fallback prompt
 
 _REDACT_KEYS = frozenset({
-    "password", "senha", "token", "secret", "api_key", "api_hash", "bot_token",
+    "password", "senha", "token", "secret", "api_key", "gemini_api_key", "api_hash", "bot_token",
     "signature", "signature_b64", "audio", "voice_audio", "voice_audio_b64",
     "embedding", "pin", "cvv", "otp", "authorization", "x-jarvis-phone",
 })
@@ -59,6 +60,7 @@ class AuthSession:
     created_at: str = field(default_factory=lambda: dt.datetime.now().isoformat(timespec="seconds"))
 
     def public_view(self) -> dict[str, Any]:
+        backend = resolve_execution_backend(self)
         return {
             "active": True,
             "user_id": self.user_id,
@@ -70,6 +72,9 @@ class AuthSession:
             "allowed_contacts": list(self.allowed_contacts),
             "created_at": self.created_at,
             "auto_timeout": False,
+            "has_api_key": has_user_gemini_key(self.user_id),
+            "api_key_source": backend["api_key_source"],
+            "execution_mode": backend["provider"],
         }
 
 
@@ -335,6 +340,7 @@ def authorize(
     audio: Any = None,
     speaker_verified: bool | None = None,
     target_contact: str = "",
+    requires_remote_api: bool = False,
 ) -> GateDecision:
     """Authorize a tool call from Gemini Live, local models, or mobile app.
 
@@ -477,6 +483,30 @@ def authorize(
                 voice_score=v_score,
             )
 
+    # BYOK isolation: block remote Google API calls when user has no own key
+    # and is not Level 5 (and cannot fall back to local models for this action)
+    if requires_remote_api:
+        backend = resolve_execution_backend(active)
+        if backend["provider"] == "blocked":
+            audit(
+                "byok_key_required_denied",
+                user_id=active.user_id,
+                level=active.level,
+                client_id=active.client_id,
+                allowed=False,
+                detail=f"Remote API blocked for '{tool_name}': no BYOK gemini_api_key configured",
+                meta={"tool": tool_name, "execution_mode": backend["provider"]},
+            )
+            return GateDecision(
+                allowed=False,
+                reason="byok_api_key_required",
+                required_level=needed,
+                user_id=active.user_id,
+                user_level=active.level,
+                speaker_verified=verified,
+                voice_score=v_score,
+            )
+
     # Audit every executed action at Levels 3, 4, and 5
     if access_levels.is_audited_level(needed):
         audit(
@@ -498,3 +528,193 @@ def authorize(
         speaker_verified=verified,
         voice_score=v_score,
     )
+
+
+# ── Per-user BYOK Gemini API keys (encrypted via core/secretstore.py) ─────────
+
+def _user_key_slot(user_id: str) -> str:
+    uid = voice_id.sanitize_user_id(user_id)
+    if not uid:
+        raise ValueError("Invalid user_id")
+    return f"user_keys.{uid}.gemini_api_key"
+
+
+def _load_user_keys_store() -> dict[str, Any]:
+    if not USER_KEYS_FILE.exists():
+        return {"user_keys": {}}
+    try:
+        data = json.loads(USER_KEYS_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("user_keys"), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"user_keys": {}}
+
+
+def _save_user_keys_store(data: dict[str, Any]) -> None:
+    USER_KEYS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = USER_KEYS_FILE.with_name(USER_KEYS_FILE.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if os.name == "posix":
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+    tmp.replace(USER_KEYS_FILE)
+
+
+def set_user_gemini_key(
+    user_id: str,
+    api_key: str,
+    *,
+    actor_user_id: str = "",
+    client_id: str = "",
+) -> bool:
+    """Encrypt and store a user's personal Gemini API key under user_keys.<user_id>.gemini_api_key."""
+    from core import secretstore
+
+    uid = voice_id.sanitize_user_id(user_id)
+    cleaned = str(api_key or "").strip()
+    if not uid:
+        raise ValueError("user_id inválido")
+    if len(cleaned) < 12 or any(ch.isspace() for ch in cleaned):
+        raise ValueError("Formato de gemini_api_key inválido")
+
+    slot = _user_key_slot(uid)
+    protected = secretstore.protect(cleaned, slot)
+    with _lock:
+        store = _load_user_keys_store()
+        bucket = store.setdefault("user_keys", {}).setdefault(uid, {})
+        bucket["gemini_api_key"] = protected
+        bucket["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
+        _save_user_keys_store(store)
+
+    audit(
+        "byok_key_updated",
+        user_id=uid,
+        client_id=client_id,
+        allowed=True,
+        detail="Per-user Gemini API key stored (encrypted)",
+        meta={"actor": actor_user_id or uid, "encrypted": secretstore.is_protected(protected)},
+    )
+    return True
+
+
+def delete_user_gemini_key(
+    user_id: str,
+    *,
+    actor_user_id: str = "",
+    client_id: str = "",
+) -> bool:
+    """Remove a user's personal BYOK Gemini API key from the encrypted store."""
+    uid = voice_id.sanitize_user_id(user_id)
+    if not uid:
+        return False
+    removed = False
+    with _lock:
+        store = _load_user_keys_store()
+        uk = store.get("user_keys", {})
+        if uid in uk:
+            del uk[uid]
+            _save_user_keys_store(store)
+            removed = True
+    if removed:
+        audit(
+            "byok_key_removed",
+            user_id=uid,
+            client_id=client_id,
+            allowed=True,
+            detail="Per-user Gemini API key removed",
+            meta={"actor": actor_user_id or uid},
+        )
+    return removed
+
+
+def has_user_gemini_key(user_id: str) -> bool:
+    """Return True if a non-empty personal BYOK key is stored for `user_id`."""
+    uid = voice_id.sanitize_user_id(user_id)
+    if not uid:
+        return False
+    with _lock:
+        store = _load_user_keys_store()
+        entry = store.get("user_keys", {}).get(uid)
+        return bool(isinstance(entry, dict) and str(entry.get("gemini_api_key") or "").strip())
+
+
+def _get_user_gemini_key(user_id: str) -> str:
+    from core import secretstore
+
+    uid = voice_id.sanitize_user_id(user_id)
+    if not uid:
+        return ""
+    with _lock:
+        store = _load_user_keys_store()
+        entry = store.get("user_keys", {}).get(uid)
+    if not isinstance(entry, dict):
+        return ""
+    stored = str(entry.get("gemini_api_key") or "").strip()
+    if not stored:
+        return ""
+    return secretstore.reveal(stored, _user_key_slot(uid)).strip()
+
+
+def resolve_gemini_api_key(
+    session_or_user_id: AuthSession | str | None,
+    *,
+    level: int | None = None,
+) -> tuple[str | None, str]:
+    """Dynamically resolve the Gemini API key for the active user session.
+
+    Returns ``(api_key, source)`` where ``source`` is one of:
+    - ``"byok"``: user's own encrypted key from ``user_keys.<user_id>.gemini_api_key``
+    - ``"creator_primary"``: creator's main key (ONLY allowed for Level 5)
+    - ``"missing_byok"``: no own key and user is Level 1–4 (never falls back to creator's key)
+    """
+    if isinstance(session_or_user_id, AuthSession):
+        uid = session_or_user_id.user_id
+        user_level = int(session_or_user_id.level)
+    else:
+        uid = str(session_or_user_id or "").strip()
+        if level is None and uid:
+            rec = voice_id.get_user(uid)
+            user_level = int(rec.get("level", 1)) if rec else 0
+        else:
+            user_level = int(level or 0)
+
+    if uid:
+        personal = _get_user_gemini_key(uid)
+        if personal:
+            return personal, "byok"
+
+    if user_level >= int(access_levels.AccessLevel.LEVEL_5):
+        try:
+            from memory import config_manager
+            primary = str(config_manager.get_gemini_key() or "").strip()
+        except Exception:
+            primary = ""
+        if primary:
+            return primary, "creator_primary"
+        return None, "missing_primary"
+
+    return None, "missing_byok"
+
+
+def resolve_execution_backend(session: AuthSession | None) -> dict[str, Any]:
+    """Decide whether a session runs on Gemini (BYOK/creator), local models, or is blocked."""
+    if session is None:
+        return {"provider": "blocked", "api_key_source": "no_session", "reason": "no_active_session"}
+    key, source = resolve_gemini_api_key(session)
+    if key:
+        return {"provider": "gemini", "api_key_source": source, "reason": "authorized"}
+    if int(session.level) >= int(access_levels.AccessLevel.LEVEL_2):
+        return {
+            "provider": "local",
+            "api_key_source": source,
+            "reason": "no_byok_key_fallback_local",
+        }
+    return {
+        "provider": "blocked",
+        "api_key_source": source,
+        "reason": "byok_api_key_required",
+    }
+

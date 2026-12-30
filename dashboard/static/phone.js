@@ -857,6 +857,7 @@
 
   async function loadRbacSession() {
     const info = $('rbac-session-info');
+    const byokStatus = $('rbac-byok-status');
     const lockBtn = $('rbac-lock-btn');
     const bioBtn = $('rbac-bio-btn');
     const voiceBtn = $('rbac-voice-login-btn');
@@ -867,6 +868,17 @@
         const s = data.session;
         const lvName = (s.level_info && s.level_info.name) || '';
         info.textContent = `Sessão ativa: ${s.name || s.user_id} · Nível ${s.level}${lvName ? ' (' + lvName + ')' : ''} · via ${s.auth_method}`;
+        if (byokStatus) {
+          if (s.api_key_source === 'byok') {
+            byokStatus.textContent = 'Chave própria (BYOK) ativa e criptografada no PC.';
+          } else if (s.api_key_source === 'creator_primary') {
+            byokStatus.textContent = 'Usando chave principal do criador (exclusivo Nível 5).';
+          } else if (s.execution_mode === 'local') {
+            byokStatus.textContent = 'Sem chave própria: restrito a modelos locais (Ollama / LM Studio).';
+          } else {
+            byokStatus.textContent = 'Sem chave própria: chamadas remotas ao Gemini bloqueadas. Cole sua chave abaixo.';
+          }
+        }
         if (lockBtn) lockBtn.style.display = '';
         if (bioBtn) bioBtn.style.display = 'none';
         if (voiceBtn) voiceBtn.textContent = 'Trocar por Voz (2,5s)';
@@ -877,6 +889,9 @@
         info.textContent = usersCount === 0
           ? 'Nenhum usuário RBAC cadastrado. Use o formulário abaixo para criar o Nível 5 inicial.'
           : `Sem sessão ativa · Tentativas de voz: ${attempts}/${maxAtt}`;
+        if (byokStatus) {
+          byokStatus.textContent = 'Autentique-se primeiro para salvar ou remover sua chave individual (BYOK).';
+        }
         if (lockBtn) lockBtn.style.display = 'none';
         if (bioBtn) bioBtn.style.display = data.fallback_required ? '' : 'none';
         if (voiceBtn) voiceBtn.textContent = 'Entrar por Voz (2,5s)';
@@ -982,12 +997,54 @@
     };
   }
 
+  if ($('rbac-byok-save-btn')) {
+    $('rbac-byok-save-btn').onclick = async () => {
+      const msg = $('rbac-msg');
+      const input = $('rbac-byok-input');
+      const key = (input && input.value.trim()) || '';
+      if (!key) {
+        if (msg) msg.textContent = 'Cole sua gemini_api_key antes de salvar.';
+        return;
+      }
+      try {
+        await api('/api/phone/auth/api-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gemini_api_key: key }),
+        });
+        if (input) input.value = '';
+        if (msg) msg.textContent = 'Chave individual (BYOK) enviada e criptografada no PC.';
+        await loadRbacSession();
+      } catch (err) {
+        if (msg) msg.textContent = 'Erro ao salvar chave BYOK: ' + err.message;
+      }
+    };
+  }
+
+  if ($('rbac-byok-remove-btn')) {
+    $('rbac-byok-remove-btn').onclick = async () => {
+      const msg = $('rbac-msg');
+      try {
+        await api('/api/phone/auth/api-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ delete: true }),
+        });
+        if (msg) msg.textContent = 'Chave individual (BYOK) removida do PC.';
+        await loadRbacSession();
+      } catch (err) {
+        if (msg) msg.textContent = 'Erro ao remover chave BYOK: ' + err.message;
+      }
+    };
+  }
+
   if ($('rbac-enroll-btn')) {
     $('rbac-enroll-btn').onclick = async () => {
       const msg = $('rbac-msg');
       const name = ($('rbac-new-name') && $('rbac-new-name').value.trim()) || '';
       const level = parseInt(($('rbac-new-level') && $('rbac-new-level').value) || '1', 10);
       const rawContacts = ($('rbac-new-contacts') && $('rbac-new-contacts').value.trim()) || '';
+      const newApiKey = ($('rbac-new-api-key') && $('rbac-new-api-key').value.trim()) || '';
       if (!name) {
         if (msg) msg.textContent = 'Informe o nome do usuário antes de cadastrar.';
         return;
@@ -1004,6 +1061,7 @@
         fd.append('name', name);
         fd.append('level', String(level));
         if (rawContacts) fd.append('allowed_contacts', rawContacts);
+        if (newApiKey) fd.append('gemini_api_key', newApiKey);
         if (pubPem) fd.append('biometric_public_key_pem', pubPem);
         const res = await fetch('/api/phone/auth/enroll', { method: 'POST', headers: headers(), body: fd });
         const data = await res.json().catch(() => ({}));
@@ -1011,6 +1069,7 @@
         if (msg) msg.textContent = `Usuário ${data.user.name || data.user.user_id} cadastrado (Nível ${data.user.level}).`;
         if ($('rbac-new-name')) $('rbac-new-name').value = '';
         if ($('rbac-new-contacts')) $('rbac-new-contacts').value = '';
+        if ($('rbac-new-api-key')) $('rbac-new-api-key').value = '';
         await loadRbacSession();
       } catch (err) {
         if (msg) msg.textContent = 'Falha ao cadastrar usuário: ' + err.message;

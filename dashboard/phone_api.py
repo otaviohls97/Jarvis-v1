@@ -921,6 +921,7 @@ def build_phone_router(
         bio_pub = ""
         contacts_raw: Any = None
         reset = False
+        user_api_key = ""
 
         if "multipart/form-data" in content_type:
             form = await req.form()
@@ -928,6 +929,7 @@ def build_phone_router(
             name = str(form.get("name") or user_id).strip()
             level_raw = form.get("level") if form.get("level") is not None else 5 if existing_count == 0 else 1
             bio_pub = str(form.get("biometric_public_key_pem") or form.get("biometric_public_key") or "").strip()
+            user_api_key = str(form.get("gemini_api_key") or form.get("api_key") or "").strip()
             raw_contacts = str(form.get("allowed_contacts") or "").strip()
             if raw_contacts:
                 contacts_raw = [c.strip() for c in raw_contacts.split(",") if c.strip()]
@@ -948,6 +950,7 @@ def build_phone_router(
             name = str(body.get("name") or user_id).strip()
             level_raw = body.get("level") if body.get("level") is not None else (5 if existing_count == 0 else 1)
             bio_pub = str(body.get("biometric_public_key_pem") or body.get("biometric_public_key") or "").strip()
+            user_api_key = str(body.get("gemini_api_key") or body.get("api_key") or "").strip()
             if isinstance(body.get("allowed_contacts"), list):
                 contacts_raw = body.get("allowed_contacts")
             reset = bool(body.get("reset"))
@@ -976,6 +979,13 @@ def build_phone_router(
                 created_by=active.user_id if active else "bootstrap",
                 reset=reset,
             )
+            if user_api_key:
+                security_gate.set_user_gemini_key(
+                    created["user_id"],
+                    user_api_key,
+                    actor_user_id=active.user_id if active else "bootstrap",
+                    client_id=_client_id(req),
+                )
             security_gate.audit(
                 "user_enrolled",
                 user_id=created["user_id"],
@@ -983,8 +993,13 @@ def build_phone_router(
                 client_id=_client_id(req),
                 allowed=True,
                 detail=f"Enrolled by {active.user_id if active else 'bootstrap'}",
+                meta={"has_api_key": security_gate.has_user_gemini_key(created["user_id"])},
             )
-            return JSONResponse({"ok": True, "user": created})
+            return JSONResponse({
+                "ok": True,
+                "user": created,
+                "has_api_key": security_gate.has_user_gemini_key(created["user_id"]),
+            })
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
@@ -1143,6 +1158,82 @@ def build_phone_router(
             "session": sess.public_view(),
         })
 
+    @router.post("/api/phone/auth/api-key")
+    async def phone_auth_api_key(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        from core import access_levels, security_gate, voice_id
+
+        sess = _active_rbac_session(req)
+        if sess is None:
+            security_gate.audit(
+                "byok_key_update_denied",
+                client_id=_client_id(req),
+                allowed=False,
+                detail="No active RBAC session for BYOK update",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "Autentique-se antes de configurar sua chave de API."},
+                status_code=401,
+            )
+
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+
+        target_uid = voice_id.sanitize_user_id(str(body.get("user_id") or sess.user_id))
+        if not target_uid:
+            return JSONResponse({"ok": False, "error": "user_id inválido."}, status_code=400)
+
+        # Only Level 5 can set/remove another user's BYOK key
+        if target_uid != sess.user_id and sess.level < int(access_levels.AccessLevel.LEVEL_5):
+            security_gate.audit(
+                "byok_key_update_denied",
+                user_id=sess.user_id,
+                level=sess.level,
+                client_id=_client_id(req),
+                allowed=False,
+                detail=f"Attempted to modify another user's key ({target_uid})",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "Você só pode gerenciar a própria chave de API."},
+                status_code=403,
+            )
+
+        api_key = str(body.get("gemini_api_key") or body.get("api_key") or "").strip()
+        remove = bool(body.get("delete") or body.get("remove")) or (
+            ("gemini_api_key" in body or "api_key" in body) and not api_key
+        )
+        try:
+            if remove:
+                security_gate.delete_user_gemini_key(
+                    target_uid,
+                    actor_user_id=sess.user_id,
+                    client_id=_client_id(req),
+                )
+            else:
+                if not api_key:
+                    return JSONResponse({"ok": False, "error": "Informe uma gemini_api_key válida."}, status_code=400)
+                security_gate.set_user_gemini_key(
+                    target_uid,
+                    api_key,
+                    actor_user_id=sess.user_id,
+                    client_id=_client_id(req),
+                )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        backend = security_gate.resolve_execution_backend(sess) if target_uid == sess.user_id else None
+        return JSONResponse({
+            "ok": True,
+            "user_id": target_uid,
+            "has_api_key": security_gate.has_user_gemini_key(target_uid),
+            "api_key_source": backend["api_key_source"] if backend else ("byok" if security_gate.has_user_gemini_key(target_uid) else "missing_byok"),
+            "execution_mode": backend["provider"] if backend else None,
+        })
+
     @router.post("/api/phone/auth/lock")
     async def phone_auth_lock(req: Request):
         if not _phone_auth(req):
@@ -1176,6 +1267,12 @@ def build_phone_router(
         if not _require_level_5(req):
             return JSONResponse({"ok": False, "error": "Apenas Nível 5 pode remover usuários."}, status_code=403)
         deleted = voice_id.delete_user(user_id)
+        if deleted:
+            security_gate.delete_user_gemini_key(
+                user_id,
+                actor_user_id=(_active_rbac_session(req).user_id if _active_rbac_session(req) else "admin"),
+                client_id=_client_id(req),
+            )
         security_gate.audit(
             "user_deleted",
             user_id=user_id,

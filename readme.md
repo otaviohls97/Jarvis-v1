@@ -104,15 +104,19 @@ Conecte o celular ao **Jarvis** pela rede local ou pela internet, mantendo **tod
   - **Linux/macOS**: AES-256-GCM com chave gerenciada pelo keyring do sistema operacional (`core/oskey.py`) ou arquivo privado `0600`.
   - Protege automaticamente `gemini_api_key`, tokens de bots/integrações e chaves de provedores em `config/api_keys.json` (com permissão `0600` no POSIX).
   - Migração idempotente de arquivos legados em texto puro via `memory.config_manager.protect_stored_secrets()`.
-- **Proteção contra vazamento**: arquivos sensíveis (`config/api_keys.json`, `config/phone.key`, `config/rbac_users.json`, `config/certs/`, `models/voice/`, `logs/security_audit.jsonl`, `memory/long_term.json`, `memory/phone_*.json`) estão no `.gitignore`.
+- **Proteção contra vazamento**: arquivos sensíveis (`config/api_keys.json`, `config/phone.key`, `config/rbac_users.json`, `config/user_api_keys.json`, `config/certs/`, `models/voice/`, `logs/security_audit.jsonl`, `memory/long_term.json`, `memory/phone_*.json`) estão no `.gitignore`.
 - **Bloqueio de segredos na memória**: o aplicativo móvel bloqueia automaticamente o salvamento de senhas, tokens, códigos de verificação e números de cartão.
 - **Bloqueio de tela e confirmações**: suporte a PIN de desbloqueio (`core/inputlock.py`), reconhecimento facial local (`models/face/`) e confirmações explícitas para ações sensíveis (`core/confirm.py`).
 
-### Controle de Acesso (RBAC — Níveis 1 a 5) e Autenticação em Duas Etapas
+### Controle de Acesso (RBAC — Níveis 1 a 5), BYOK e Autenticação em Duas Etapas
 - **Arquitetura**:
   - `core/access_levels.py`: enum hierárquico (`LEVEL_1` a `LEVEL_5`) e mapeamento de permissões para todas as ferramentas de `actions/` e `agents/` (ferramentas desconhecidas adotam *fail-closed* exigindo Nível 5).
   - `core/voice_id.py`: biometria vocal offline multiusuário com perfis armazenados localmente em `models/voice/` (referenciados em `config/rbac_users.json`), contador de até **3 tentativas** de login por voz e verificação criptográfica de assinatura EC P-256/RSA.
-  - `core/security_gate.py`: middleware central *fail-closed* com validação contínua de locutor, sessões sem expiração automática por inatividade (encerradas apenas por bloqueio/troca manual) e log local de auditoria sanitizado (`logs/security_audit.jsonl`).
+  - `core/security_gate.py`: middleware central *fail-closed* com validação contínua de locutor, sessões sem expiração automática por inatividade (encerradas apenas por bloqueio/troca manual), resolução dinâmica de chaves BYOK e log local de auditoria sanitizado (`logs/security_audit.jsonl`).
+- **Isolamento de tokens por usuário (BYOK — Bring Your Own Key)**:
+  - No cadastro ou na aba **Ajustes** do app móvel há um atalho direto para o **Google AI Studio** (`https://aistudio.google.com/apikey`) e um campo seguro para enviar a `gemini_api_key` individual uma única vez.
+  - Cada chave é armazenada criptografada via `core/secretstore.py` (DPAPI no Windows ou AES-256-GCM com keyring no Linux/macOS) em `config/user_api_keys.json` sob `user_keys.<user_id>.gemini_api_key`.
+  - A chave principal do Jarvis fica restrita exclusivamente ao **Nível 5**. Usuários de Níveis 1–4 sem chave própria são automaticamente restringidos a modelos locais (Ollama/LM Studio para Nível 2+) ou bloqueados para chamadas remotas pagas (Nível 1), sem jamais consumir a chave do criador.
 - **Fallback biométrico Android**: após 3 falhas de reconhecimento por voz no aplicativo móvel (`android_app/jarvis-companion.apk`), o app aciona automaticamente a API nativa `BiometricPrompt` vinculada a uma chave EC P-256 no **Android Keystore** para assinar um desafio único emitido pelo PC — sem nunca exportar a imagem bruta da impressão digital.
 - **Hierarquia de níveis**:
   - **Nível 1**: perguntas e respostas gerais, busca na web, previsão do tempo, voos e resumo de vídeos.
@@ -175,6 +179,7 @@ Dependências opcionais adicionais:
 | `POST` | `/api/phone/auth/enroll` | Cadastra usuário com nível, Voice ID e chave pública biométrica (Nível 5 ou inicial) |
 | `POST` | `/api/phone/auth/voice-login` | Valida tentativa de login por voz (até 3 tentativas antes do fallback) |
 | `POST` | `/api/phone/auth/biometric-fallback` | Valida desafio assinado pela digital no Android Keystore após 3 falhas de voz |
+| `POST` | `/api/phone/auth/api-key` | Cadastra, atualiza ou remove a `gemini_api_key` individual (BYOK) criptografada no `secretstore.py` |
 | `POST` | `/api/phone/auth/lock` | Bloqueia/encerra manualmente a sessão ativa |
 | `GET` / `DELETE` | `/api/phone/auth/users` / `/api/phone/auth/users/{id}` | Lista ou remove usuários RBAC (Nível 5) |
 | `GET` | `/api/phone/auth/audit` | Consulta o log local sanitizado de auditoria (Nível 5) |

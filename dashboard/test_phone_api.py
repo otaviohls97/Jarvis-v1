@@ -543,6 +543,29 @@ class DashboardPhoneApiTests(unittest.TestCase):
             self.assertEqual(aud.status_code, 200)
             self.assertGreaterEqual(len(aud.json()["entries"]), 1)
 
+            # Per-user BYOK API key endpoint
+            with mock.patch.object(security_gate, "USER_KEYS_FILE", tmp / "config" / "user_api_keys.json"):
+                k_save = self.client.post(
+                    "/api/phone/auth/api-key",
+                    headers=auth_hdr,
+                    json={"gemini_api_key": "AIzaTestByokKeyFromPhone12345"},
+                )
+                self.assertEqual(k_save.status_code, 200, k_save.text)
+                self.assertTrue(k_save.json()["has_api_key"])
+                self.assertEqual(k_save.json()["api_key_source"], "byok")
+                self.assertNotIn("AIzaTestByokKeyFromPhone12345", k_save.text)
+
+                raw_store = (tmp / "config" / "user_api_keys.json").read_text(encoding="utf-8")
+                self.assertNotIn("AIzaTestByokKeyFromPhone12345", raw_store)
+
+                k_del = self.client.post(
+                    "/api/phone/auth/api-key",
+                    headers=auth_hdr,
+                    json={"delete": True},
+                )
+                self.assertEqual(k_del.status_code, 200)
+                self.assertFalse(k_del.json()["has_api_key"])
+
             # Manual lock ends session
             lk = self.client.post("/api/phone/auth/lock", headers=auth_hdr)
             self.assertEqual(lk.status_code, 200)

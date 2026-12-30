@@ -16,8 +16,9 @@ config/whatsapp_web/
 # Local Voice ID biometrics (never committed)
 config/voiceid/
 models/voice/
-# RBAC users registry & local security audit log
+# RBAC users registry, per-user BYOK API keys & local security audit log
 config/rbac_users.json
+config/user_api_keys.json
 logs/security_audit.jsonl
 integrations/meowcaller/.build-work/
 .meow-test-work/

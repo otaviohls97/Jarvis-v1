@@ -110,6 +110,64 @@ class SecurityGateTests(unittest.TestCase):
         self.assertEqual(entries[0]["event"], "test_event")
         self.assertNotIn("super-secret-value", str(entries[0]))
 
+    def test_byok_isolation_and_fallback_behavior(self):
+        from memory import config_manager
+
+        d = Path(self._tmp.name)
+        with mock.patch.object(security_gate, "USER_KEYS_FILE", d / "config" / "user_api_keys.json"), \
+             mock.patch.object(config_manager, "get_gemini_key", return_value="AIzaCreatorMainKey12345"):
+            s1 = security_gate.open_session(
+                {"user_id": "u1", "name": "Guest L1", "level": 1},
+                auth_method="voice_id",
+            )
+            s2 = security_gate.open_session(
+                {"user_id": "u2", "name": "User L2", "level": 2},
+                auth_method="voice_id",
+            )
+            s5 = security_gate.open_session(
+                {"user_id": "creator", "name": "Criador", "level": 5},
+                auth_method="voice_id",
+            )
+
+            # L1 without BYOK: blocked (never uses creator key)
+            self.assertEqual(security_gate.resolve_gemini_api_key(s1), (None, "missing_byok"))
+            self.assertEqual(security_gate.resolve_execution_backend(s1)["provider"], "blocked")
+            self.assertFalse(
+                security_gate.authorize("web_search", session=s1, requires_remote_api=True).allowed
+            )
+
+            # L2 without BYOK: falls back to local models (never uses creator key)
+            self.assertEqual(security_gate.resolve_gemini_api_key(s2), (None, "missing_byok"))
+            self.assertEqual(security_gate.resolve_execution_backend(s2)["provider"], "local")
+
+            # L5 without personal BYOK: allowed to use creator's primary key
+            self.assertEqual(
+                security_gate.resolve_gemini_api_key(s5),
+                ("AIzaCreatorMainKey12345", "creator_primary"),
+            )
+
+            # Save personal BYOK key for L1 user
+            security_gate.set_user_gemini_key("u1", "AIzaUserOnePersonalKey999")
+            raw_file = (d / "config" / "user_api_keys.json").read_text(encoding="utf-8")
+            self.assertNotIn("AIzaUserOnePersonalKey999", raw_file)
+            self.assertEqual(
+                security_gate.resolve_gemini_api_key(s1),
+                ("AIzaUserOnePersonalKey999", "byok"),
+            )
+            self.assertEqual(security_gate.resolve_execution_backend(s1)["provider"], "gemini")
+            self.assertTrue(
+                security_gate.authorize("web_search", session=s1, requires_remote_api=True).allowed
+            )
+
+            # Audit log never exposes raw BYOK key
+            audit_text = str(security_gate.read_audit_log(limit=50))
+            self.assertNotIn("AIzaUserOnePersonalKey999", audit_text)
+
+            # Deleting key restores fail-closed restriction
+            self.assertTrue(security_gate.delete_user_gemini_key("u1"))
+            self.assertFalse(security_gate.has_user_gemini_key("u1"))
+            self.assertEqual(security_gate.resolve_execution_backend(s1)["provider"], "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()
