@@ -105,6 +105,11 @@ public class MainActivity extends Activity {
             setTurnScreenOn(true);
         }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!prefs.getBoolean(CompanionSetupActivity.KEY_SETUP_DONE, false)) {
+            startActivity(new Intent(this, CompanionSetupActivity.class));
+            finish();
+            return;
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF07090F);
@@ -1131,6 +1136,77 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void reopenCompanionSetup() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(MainActivity.this, CompanionSetupActivity.class));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isAccessibilityEnabled() {
+            return JarvisAccessibilityService.isConnected();
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String readScreenNow() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            if (svc != null) return svc.readScreenJson();
+            SharedPreferences sp = getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE);
+            return sp.getString(JarvisAccessibilityService.KEY_LAST_SCREEN, "{\"ok\":false,\"texts\":[]}");
+        }
+
+        @JavascriptInterface
+        public String getLearnedPaths() {
+            SharedPreferences sp = getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE);
+            return sp.getString(JarvisAccessibilityService.KEY_PATHS, "[]");
+        }
+
+        @JavascriptInterface
+        public boolean clickScreenText(String text) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.clickByText(text);
+        }
+
+        @JavascriptInterface
+        public boolean typeOnScreen(String text) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.typeText(text);
+        }
+
+        @JavascriptInterface
+        public boolean scrollScreen(String direction) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.scroll(direction);
+        }
+
+        @JavascriptInterface
+        public boolean pressBackNav() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+        }
+
+        @JavascriptInterface
+        public boolean pressHomeNav() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
         }
     }
 

@@ -470,3 +470,278 @@ def respond_fingerprint_verification(
 def reset_requests_for_test() -> None:
     with _lock:
         _fp_requests.clear()
+        _access_requests.clear()
+
+
+# ── Companion Access Requests (ONLY Levels 1–4, approved by Creator) ──────────
+
+_access_requests: dict[str, dict[str, Any]] = {}
+
+
+def _public_access_request(req: dict[str, Any], *, include_challenge: bool = True) -> dict[str, Any]:
+    out = {
+        "request_id": req["request_id"],
+        "user_id": req["user_id"],
+        "name": req["name"],
+        "email": req["email"],
+        "device_id": req["device_id"],
+        "requested_level": int(req["requested_level"]),
+        "granted_level": int(req["granted_level"]) if req.get("granted_level") is not None else None,
+        "has_voice_id": bool(req.get("has_voice_id")),
+        "has_biometric_key": bool(req.get("has_biometric_key")),
+        "has_gemini_api_key": bool(req.get("has_gemini_api_key")),
+        "status": req["status"],
+        "created_at": req["created_at"],
+        "expires_at": req["expires_at"],
+        "resolved_at": req.get("resolved_at", ""),
+        "email_status": req.get("email_status", ""),
+    }
+    if include_challenge and req["status"] == "pending":
+        out["challenge"] = req["challenge"]
+    return out
+
+
+def _prune_expired_access_locked(now: float | None = None) -> None:
+    cur = time.time() if now is None else now
+    for req in _access_requests.values():
+        if req.get("status") == "pending" and cur > float(req.get("expires_at") or 0.0):
+            req["status"] = "expired"
+            req["resolved_at"] = _now_iso()
+
+
+def request_companion_access(
+    *,
+    user_id: str,
+    name: str,
+    email: str,
+    requested_level: int = 1,
+    device_id: str = "jarvis-companion-android",
+    biometric_public_key_pem: str = "",
+    audio: Any = None,
+    embedding: Any = None,
+    gemini_api_key: str = "",
+    ttl_secs: float = 3600.0,
+    send_email: bool = True,
+) -> dict[str, Any]:
+    """Queue a Jarvis Companion access request (strictly Level 1–4) for Creator approval."""
+    raw_lv = int(requested_level)
+    if raw_lv >= 5 or raw_lv < 1:
+        raise ValueError("Jarvis Companion permite apenas níveis de segurança de 1 a 4 (Nível 5 é exclusivo do Jarvis Creator).")
+
+    clean_uid = voice_id.sanitize_user_id(user_id or name or "companion_user")
+    clean_name = str(name or clean_uid).strip()[:80]
+    clean_email = str(email or "").strip()
+    if not clean_email:
+        raise ValueError("Login com uma conta Google (e-mail) é obrigatório no Jarvis Companion.")
+    clean_device = str(device_id or "jarvis-companion-android").strip()[:100]
+    clean_pem = str(biometric_public_key_pem or "").strip()
+    clean_key = str(gemini_api_key or "").strip()
+
+    req_id = f"acc_{secrets.token_hex(6)}"
+    challenge = secrets.token_urlsafe(24)
+    now = time.time()
+
+    # Keep temporary pending payload in memory only (never written raw to logs)
+    email_res = {"sent": False, "status": "skipped", "to": creator_email()}
+    if send_email:
+        email_res = send_fingerprint_email_notification(
+            creator_email(),
+            request_id=req_id,
+            reason=(
+                f"Novo login no Jarvis Companion: {clean_name} ({clean_email}) "
+                f"solicitou Nível {raw_lv}. Abra o Jarvis Creator para aprovar ou alterar o nível (1–4)."
+            ),
+            action_name="companion_access_request",
+        )
+
+    record: dict[str, Any] = {
+        "request_id": req_id,
+        "challenge": challenge,
+        "user_id": clean_uid,
+        "name": clean_name,
+        "email": clean_email,
+        "device_id": clean_device,
+        "requested_level": raw_lv,
+        "granted_level": None,
+        "biometric_public_key_pem": clean_pem,
+        "audio": audio,
+        "embedding": embedding,
+        "gemini_api_key": clean_key,
+        "has_voice_id": bool(audio is not None or embedding is not None),
+        "has_biometric_key": bool(clean_pem),
+        "has_gemini_api_key": bool(clean_key),
+        "status": "pending",
+        "created_at": _now_iso(),
+        "expires_at": now + max(60.0, float(ttl_secs)),
+        "resolved_at": "",
+        "email_status": str(email_res.get("status") or ""),
+    }
+    with _lock:
+        _prune_expired_access_locked(now)
+        _access_requests[req_id] = record
+
+    security_gate.audit(
+        "companion_access_requested",
+        user_id=clean_uid,
+        level=raw_lv,
+        client_id=clean_device,
+        allowed=None,
+        detail=f"Companion access requested for {clean_name} ({clean_email}) level {raw_lv}",
+        meta={"request_id": req_id, "email_status": record["email_status"]},
+    )
+    return _public_access_request(record, include_challenge=False)
+
+
+def list_pending_access_requests() -> list[dict[str, Any]]:
+    with _lock:
+        _prune_expired_access_locked()
+        items = [
+            _public_access_request(r, include_challenge=True)
+            for r in _access_requests.values()
+            if r.get("status") == "pending"
+        ]
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return items
+
+
+def get_access_request(request_id: str) -> dict[str, Any] | None:
+    with _lock:
+        _prune_expired_access_locked()
+        rec = _access_requests.get(str(request_id or "").strip())
+        if not rec:
+            return None
+        return _public_access_request(rec, include_challenge=False)
+
+
+def respond_companion_access(
+    request_id: str,
+    *,
+    approved: bool,
+    granted_level: int | None = None,
+    signature_b64: str = "",
+    client_id: str = "",
+) -> dict[str, Any]:
+    """Creator approves/modifies (Levels 1–4) or rejects a Companion access request."""
+    rid = str(request_id or "").strip()
+    with _lock:
+        _prune_expired_access_locked()
+        rec = _access_requests.get(rid)
+        if not rec:
+            return {"ok": False, "error": "Solicitação não encontrada.", "status": "not_found"}
+        if rec["status"] != "pending":
+            return {"ok": False, "error": f"Solicitação já finalizada ({rec['status']}).", "status": rec["status"]}
+        challenge = rec["challenge"]
+
+    creator_uid = str(load_binding().get("user_id") or "")
+    # Creator fingerprint signature is decisive for approving/rejecting
+    if not signature_b64 or not verify_creator_signature(challenge, signature_b64):
+        security_gate.audit(
+            "companion_access_denied_bad_sig",
+            user_id=creator_uid,
+            level=5,
+            client_id=client_id,
+            allowed=False,
+            detail="Invalid Creator fingerprint signature on Companion access decision (fail-closed)",
+            meta={"request_id": rid},
+        )
+        return {
+            "ok": False,
+            "error": "Assinatura biométrica do criador inválida (fail-closed).",
+            "status": "unauthorized",
+            "approved": False,
+        }
+
+    if not approved:
+        with _lock:
+            rec["status"] = "rejected"
+            rec["resolved_at"] = _now_iso()
+            rec["audio"] = None
+            rec["embedding"] = None
+            rec["gemini_api_key"] = ""
+        security_gate.audit(
+            "companion_access_rejected",
+            user_id=rec["user_id"],
+            level=rec["requested_level"],
+            client_id=client_id,
+            allowed=False,
+            detail="Rejected by Creator fingerprint",
+            meta={"request_id": rid},
+        )
+        return {"ok": True, "approved": False, "request": _public_access_request(rec, include_challenge=False)}
+
+    final_level = int(rec["requested_level"] if granted_level is None else granted_level)
+    if final_level < 1 or final_level > 4:
+        return {
+            "ok": False,
+            "error": "Nível concedido ao Jarvis Companion deve estar entre 1 e 4.",
+            "status": "invalid_level",
+        }
+
+    # Enroll Companion user into RBAC registry at the approved level (1–4)
+    if rec.get("audio") is not None or rec.get("embedding") is not None:
+        enrolled = voice_id.enroll_user(
+            rec["user_id"],
+            name=rec["name"],
+            level=final_level,
+            audio=rec.get("audio"),
+            embedding=rec.get("embedding"),
+            biometric_public_key_pem=rec.get("biometric_public_key_pem", ""),
+            created_by=creator_uid or "creator",
+            reset=True,
+        )
+    else:
+        users = voice_id._read_users_raw()
+        users[rec["user_id"]] = {
+            "user_id": rec["user_id"],
+            "name": rec["name"],
+            "level": final_level,
+            "voice_profile": "",
+            "samples": 0,
+            "backend": voice_id.backend_name(),
+            "biometric_public_key_pem": rec.get("biometric_public_key_pem", ""),
+            "email": rec["email"],
+            "allowed_contacts": [],
+            "created_by": creator_uid or "creator",
+            "updated_at": _now_iso(),
+        }
+        voice_id._write_users_raw(users)
+        enrolled = {
+            "user_id": rec["user_id"],
+            "name": rec["name"],
+            "level": final_level,
+            "samples": 0,
+            "has_biometric_key": bool(rec.get("biometric_public_key_pem")),
+        }
+
+    if rec.get("gemini_api_key"):
+        security_gate.set_user_gemini_key(
+            rec["user_id"],
+            rec["gemini_api_key"],
+            actor_user_id=creator_uid or "creator",
+            client_id=client_id,
+        )
+
+    with _lock:
+        rec["granted_level"] = final_level
+        rec["status"] = "approved"
+        rec["resolved_at"] = _now_iso()
+        rec["audio"] = None
+        rec["embedding"] = None
+        rec["gemini_api_key"] = ""
+
+    security_gate.audit(
+        "companion_access_approved",
+        user_id=rec["user_id"],
+        level=final_level,
+        client_id=client_id,
+        allowed=True,
+        detail=f"Approved by Creator at Level {final_level}",
+        meta={"request_id": rid, "requested_level": rec["requested_level"]},
+    )
+    return {
+        "ok": True,
+        "approved": True,
+        "user": enrolled,
+        "request": _public_access_request(rec, include_challenge=False),
+    }
+

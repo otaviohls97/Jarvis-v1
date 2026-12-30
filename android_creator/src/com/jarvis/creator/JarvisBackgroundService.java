@@ -747,6 +747,100 @@ public class JarvisBackgroundService extends Service {
             } finally {
                 if (conn != null) conn.disconnect();
             }
+            // 3. Poll pending Companion access requests (Levels 1–4) for Creator approval
+            HttpURLConnection accConn = null;
+            try {
+                URL url = new URL(baseUrl + "/api/creator/access-requests/pending");
+                accConn = (HttpURLConnection) url.openConnection();
+                accConn.setRequestMethod("GET");
+                accConn.setConnectTimeout(6000);
+                accConn.setReadTimeout(8000);
+                if (!pairingKey.isEmpty()) accConn.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                if (accConn.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(accConn.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    JSONArray reqs = obj.optJSONArray("requests");
+                    if (reqs != null) {
+                        for (int i = 0; i < reqs.length(); i++) {
+                            JSONObject r = reqs.optJSONObject(i);
+                            if (r == null) continue;
+                            String reqId = r.optString("request_id", "");
+                            String challenge = r.optString("challenge", "");
+                            String userName = r.optString("name", "Usuário");
+                            String userEmail = r.optString("email", "");
+                            int reqLevel = r.optInt("requested_level", 1);
+                            if (!reqId.isEmpty() && !challenge.isEmpty()) {
+                                boolean isNew;
+                                synchronized (seenFpRequests) {
+                                    isNew = seenFpRequests.add("acc:" + reqId);
+                                }
+                                if (isNew) {
+                                    showAccessRequestNotification(reqId, challenge, userName, userEmail, reqLevel);
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (accConn != null) accConn.disconnect();
+            }
+
+            // 4. Sync learned navigation paths from AccessibilityService to PC
+            try {
+                android.content.SharedPreferences pathPrefs =
+                        getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE);
+                String rawPaths = pathPrefs.getString(JarvisAccessibilityService.KEY_PATHS, "[]");
+                JSONArray paths = new JSONArray(rawPaths);
+                if (paths.length() > 0) {
+                    JSONObject body = new JSONObject();
+                    body.put("paths", paths);
+                    HttpURLConnection pc = (HttpURLConnection) new URL(baseUrl + "/api/creator/paths").openConnection();
+                    pc.setRequestMethod("POST");
+                    pc.setConnectTimeout(6000);
+                    pc.setReadTimeout(8000);
+                    pc.setDoOutput(true);
+                    pc.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                    if (!pairingKey.isEmpty()) pc.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                    try (java.io.OutputStream os = pc.getOutputStream()) {
+                        os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                    pc.getResponseCode();
+                    pc.disconnect();
+                }
+            } catch (Exception ignored) {
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showAccessRequestNotification(String requestId, String challenge, String userName, String userEmail, int reqLevel) {
+        try {
+            Intent open = new Intent(this, AccessApprovalActivity.class);
+            open.putExtra(AccessApprovalActivity.EXTRA_REQUEST_ID, requestId);
+            open.putExtra(AccessApprovalActivity.EXTRA_CHALLENGE, challenge);
+            open.putExtra(AccessApprovalActivity.EXTRA_USER_NAME, userName);
+            open.putExtra(AccessApprovalActivity.EXTRA_USER_EMAIL, userEmail);
+            open.putExtra(AccessApprovalActivity.EXTRA_REQ_LEVEL, reqLevel);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, ("acc:" + requestId).hashCode(), open, piFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, FP_CHANNEL_ID)
+                    : new Notification.Builder(this);
+            b.setContentTitle("Jarvis Companion: Autorizar " + userName)
+                    .setContentText("Solicitou Nível " + reqLevel + (userEmail.isEmpty() ? "" : " (" + userEmail + ")"))
+                    .setSmallIcon(R.drawable.ic_jarvis)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(("acc:" + requestId).hashCode(), b.build());
         } catch (Exception ignored) {
         }
     }

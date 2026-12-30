@@ -1104,6 +1104,144 @@ def build_phone_router(
             return JSONResponse({"ok": False, "error": "Solicitação não encontrada."}, status_code=404)
         return JSONResponse({"ok": True, "request": info})
 
+    # ── Companion access requests (ONLY Levels 1–4, approved by Creator) ──────
+
+    @router.post("/api/companion/access-request")
+    async def companion_access_request_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        import base64
+        from core import creator_identity, voice_id
+
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+
+        audio = None
+        if body.get("audio_b64"):
+            try:
+                audio = voice_id.audio_from_bytes(base64.b64decode(str(body["audio_b64"])))
+            except Exception:
+                return JSONResponse({"ok": False, "error": "Invalid audio_b64"}, status_code=400)
+
+        try:
+            created = creator_identity.request_companion_access(
+                user_id=str(body.get("user_id") or body.get("name") or "companion_user"),
+                name=str(body.get("name") or body.get("user_id") or "Usuário"),
+                email=str(body.get("email") or "").strip(),
+                requested_level=int(body.get("requested_level") or body.get("level") or 1),
+                device_id=str(body.get("device_id") or _client_id(req)),
+                biometric_public_key_pem=str(body.get("biometric_public_key_pem") or ""),
+                audio=audio,
+                embedding=body.get("embedding"),
+                gemini_api_key=str(body.get("gemini_api_key") or body.get("api_key") or "").strip(),
+                send_email=bool(body.get("send_email", True)),
+            )
+            return JSONResponse({"ok": True, "request": created})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @router.get("/api/companion/access-request/{request_id}")
+    async def companion_access_status_ep(req: Request, request_id: str):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import creator_identity
+
+        info = creator_identity.get_access_request(request_id)
+        if not info:
+            return JSONResponse({"ok": False, "error": "Solicitação não encontrada."}, status_code=404)
+        return JSONResponse({"ok": True, "request": info})
+
+    @router.get("/api/creator/access-requests/pending")
+    async def creator_access_pending_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import creator_identity
+
+        return JSONResponse({"ok": True, "requests": creator_identity.list_pending_access_requests()})
+
+    @router.post("/api/creator/access-requests/respond")
+    async def creator_access_respond_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import creator_identity
+
+        request_id = str(body.get("request_id") or "").strip()
+        if not request_id:
+            return JSONResponse({"ok": False, "error": "request_id is required"}, status_code=400)
+        granted_raw = body.get("granted_level")
+        granted_level = int(granted_raw) if granted_raw is not None else None
+        res = creator_identity.respond_companion_access(
+            request_id,
+            approved=bool(body.get("approved")),
+            granted_level=granted_level,
+            signature_b64=str(body.get("signature_b64") or body.get("signature") or "").strip(),
+            client_id=_client_id(req),
+        )
+        code = 200 if res.get("ok") else (404 if res.get("status") == "not_found" else (400 if res.get("status") == "invalid_level" else 401))
+        return JSONResponse(res, status_code=code)
+
+    # ── Learned screen navigation paths (AccessibilityService) ────────────────
+
+    PATHS_FILE: Path = memory_dir() / "learned_paths.json"
+
+    @router.get("/api/creator/paths")
+    async def creator_paths_list_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        return JSONResponse({"ok": True, "paths": _read_list_file(PATHS_FILE)})
+
+    @router.post("/api/creator/paths")
+    async def creator_paths_save_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+
+        incoming = body.get("paths") or []
+        if not isinstance(incoming, list):
+            return JSONResponse({"ok": False, "error": "paths list expected"}, status_code=400)
+
+        existing = _read_list_file(PATHS_FILE)
+        seen = {str(p.get("id")) for p in existing if isinstance(p, dict) and p.get("id")}
+        saved = 0
+        for item in incoming[:120]:
+            if not isinstance(item, dict):
+                continue
+            app_pkg = str(item.get("app") or "").strip()[:100]
+            action = str(item.get("action") or "").strip()[:80]
+            target = str(item.get("target") or "").strip()[:160]
+            if not app_pkg and not target:
+                continue
+            if _contains_sensitive_secret(f"{app_pkg} {action} {target}"):
+                continue
+            pid = str(item.get("id") or f"pth_{secrets.token_hex(4)}")
+            if pid in seen:
+                continue
+            seen.add(pid)
+            existing.insert(0, {
+                "id": pid,
+                "app": app_pkg,
+                "action": action,
+                "target": target,
+                "screen": str(item.get("screen") or "")[:140],
+                "timestamp": str(item.get("timestamp") or dt.datetime.now().isoformat(timespec="seconds")),
+            })
+            saved += 1
+        existing = existing[:500]
+        _write_list_file(PATHS_FILE, existing)
+        return JSONResponse({"ok": True, "saved": saved, "total": len(existing)})
+
     @router.get("/api/phone/auth/levels")
     async def phone_auth_levels(req: Request):
         if not _phone_auth(req):

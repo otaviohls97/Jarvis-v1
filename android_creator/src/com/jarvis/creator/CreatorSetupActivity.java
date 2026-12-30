@@ -140,9 +140,13 @@ public class CreatorSetupActivity extends Activity {
         nameInput = makeInput("Seu nome (Criador)", prefs.getString(KEY_CREATOR_NAME, "Criador"), false);
         card1.addView(nameInput);
 
-        emailInput = makeInput("E-mail para alertas biométricos", prefs.getString(KEY_CREATOR_EMAIL, DEFAULT_EMAIL), false);
+        emailInput = makeInput("Conta Google (e-mail para notificações)", prefs.getString(KEY_CREATOR_EMAIL, DEFAULT_EMAIL), false);
         emailInput.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         card1.addView(emailInput);
+
+        Button googleBtn = makeSecondaryButton("Selecionar Conta Google do Celular");
+        googleBtn.setOnClickListener(v -> pickGoogleAccount());
+        card1.addView(googleBtn);
 
         apiKeyInput = makeInput("Chave da API do Gemini Live (AIza...)", prefs.getString(KEY_API_KEY, ""), true);
         card1.addView(apiKeyInput);
@@ -214,6 +218,30 @@ public class CreatorSetupActivity extends Activity {
         if (prefs.getString(KEY_DEVICE_ID, "").isEmpty()) {
             prefs.edit().putString(KEY_DEVICE_ID, "creator-" + UUID.randomUUID().toString().substring(0, 8)).apply();
         }
+    }
+
+    private static final int REQ_GOOGLE_ACCOUNT = 2002;
+
+    private void pickGoogleAccount() {
+        try {
+            Intent intent = android.accounts.AccountManager.newChooseAccountIntent(
+                    null, null, new String[]{"com.google"}, null, null, null, null);
+            startActivityForResult(intent, REQ_GOOGLE_ACCOUNT);
+        } catch (Exception e) {
+            Toast.makeText(this, "Informe seu e-mail Google manualmente.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_GOOGLE_ACCOUNT && resultCode == RESULT_OK && data != null) {
+            String acct = data.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME);
+            if (acct != null && !acct.trim().isEmpty()) {
+                emailInput.setText(acct.trim());
+                Toast.makeText(this, "Conta Google selecionada: " + acct.trim(), Toast.LENGTH_SHORT).show();
+            }
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void requestNeededPermissions() {
@@ -406,14 +434,24 @@ public class CreatorSetupActivity extends Activity {
         String pairingKey = pairingInput.getText().toString().trim();
         String deviceId = prefs.getString(KEY_DEVICE_ID, "creator-android");
 
+        if (email.isEmpty() || !email.contains("@")) {
+            finalStatus.setTextColor(0xFFF87171);
+            finalStatus.setText("Faça login ou selecione uma conta Google válida.");
+            return;
+        }
         if (apiKey.isEmpty()) {
             finalStatus.setTextColor(0xFFF87171);
             finalStatus.setText("Informe sua chave da API do Gemini Live.");
             return;
         }
-        if (bioPublicKeyPem.isEmpty() && voiceWavB64.isEmpty()) {
+        if (bioPublicKeyPem.isEmpty()) {
             finalStatus.setTextColor(0xFFF87171);
-            finalStatus.setText("Cadastre ao menos sua impressão digital ou amostra de voz.");
+            finalStatus.setText("O cadastro da impressão digital é obrigatório no Jarvis Creator.");
+            return;
+        }
+        if (voiceWavB64.isEmpty()) {
+            finalStatus.setTextColor(0xFFF87171);
+            finalStatus.setText("A gravação do Voice ID é obrigatória no Jarvis Creator.");
             return;
         }
 

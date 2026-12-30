@@ -120,3 +120,89 @@ def test_fingerprint_verification_approve_and_fail_closed(isolated_env):
     assert good["approved"] is True
     assert creator_identity.get_verification(req2["request_id"])["status"] == "approved"
     assert creator_identity.list_pending_verifications() == []
+
+
+def test_companion_access_request_levels_and_creator_approval(isolated_env):
+    priv, pem = _gen_ec_keypair()
+    other_priv, _ = _gen_ec_keypair()
+    comp_priv, comp_pem = _gen_ec_keypair()
+
+    # Bind Creator at Level 5
+    creator_identity.bind_creator(
+        user_id="creator",
+        name="Otavio",
+        biometric_public_key_pem=pem,
+        gemini_api_key="AIzaSyCREATORKEY000000000000",
+    )
+
+    # Companion CANNOT request Level 5
+    with pytest.raises(ValueError, match="1 a 4"):
+        creator_identity.request_companion_access(
+            user_id="ana",
+            name="Ana",
+            email="ana@gmail.com",
+            requested_level=5,
+            biometric_public_key_pem=comp_pem,
+            gemini_api_key="AIzaSyANAKEY0000000000000000",
+            send_email=False,
+        )
+
+    # Companion requires Google email
+    with pytest.raises(ValueError, match="Google"):
+        creator_identity.request_companion_access(
+            user_id="ana",
+            name="Ana",
+            email="",
+            requested_level=2,
+            send_email=False,
+        )
+
+    # Valid Companion Level 3 request
+    req = creator_identity.request_companion_access(
+        user_id="ana",
+        name="Ana",
+        email="ana@gmail.com",
+        requested_level=3,
+        biometric_public_key_pem=comp_pem,
+        gemini_api_key="AIzaSyANAKEY0000000000000000",
+        send_email=False,
+    )
+    assert req["status"] == "pending"
+    assert req["requested_level"] == 3
+    pending = creator_identity.list_pending_access_requests()
+    assert len(pending) == 1
+    challenge = pending[0]["challenge"]
+
+    # Wrong signature -> fail-closed
+    bad = creator_identity.respond_companion_access(
+        req["request_id"],
+        approved=True,
+        granted_level=2,
+        signature_b64=_sign(other_priv, challenge),
+    )
+    assert bad["ok"] is False
+    assert bad["status"] == "unauthorized"
+
+    # Creator cannot grant Level 5 to Companion
+    bad_lv = creator_identity.respond_companion_access(
+        req["request_id"],
+        approved=True,
+        granted_level=5,
+        signature_b64=_sign(priv, challenge),
+    )
+    assert bad_lv["ok"] is False
+    assert bad_lv["status"] == "invalid_level"
+
+    # Creator approves at adjusted Level 2 with valid fingerprint signature
+    ok = creator_identity.respond_companion_access(
+        req["request_id"],
+        approved=True,
+        granted_level=2,
+        signature_b64=_sign(priv, challenge),
+    )
+    assert ok["ok"] is True
+    assert ok["approved"] is True
+    assert ok["user"]["level"] == 2
+    assert security_gate.has_user_gemini_key("ana") is True
+    assert creator_identity.get_access_request(req["request_id"])["granted_level"] == 2
+    assert creator_identity.list_pending_access_requests() == []

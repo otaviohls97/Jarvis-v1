@@ -1208,6 +1208,122 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        // ── Full Device Control (Calls, SMS, Default AI Assistant, Screen AI) ──
+
+        @JavascriptInterface
+        public String makeCall(final String rawNumber) {
+            String num = rawNumber == null ? "" : rawNumber.replaceAll("[^0-9+*#]", "");
+            if (num.isEmpty()) return "Número inválido.";
+            try {
+                boolean hasPerm = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
+                Intent i = new Intent(hasPerm ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.parse("tel:" + num));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return hasPerm ? "Ligando para " + num : "Abrindo discador para " + num;
+            } catch (Exception e) {
+                return "Erro ao iniciar ligação: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String sendSms(final String rawNumber, final String message) {
+            String num = rawNumber == null ? "" : rawNumber.replaceAll("[^0-9+*#]", "");
+            try {
+                Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + num));
+                i.putExtra("sms_body", message == null ? "" : message);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return "Abrindo mensagem para " + (num.isEmpty() ? "contato" : num);
+            } catch (Exception e) {
+                return "Erro ao abrir mensagem: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public void openAssistantSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception e) {
+                    try {
+                        Intent i2 = new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
+                        i2.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i2);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isAccessibilityEnabled() {
+            return JarvisAccessibilityService.isConnected();
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String readScreenNow() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            if (svc != null) return svc.readScreenJson();
+            android.content.SharedPreferences sp = getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE);
+            return sp.getString(JarvisAccessibilityService.KEY_LAST_SCREEN, "{\"ok\":false,\"texts\":[]}");
+        }
+
+        @JavascriptInterface
+        public String getLearnedPaths() {
+            android.content.SharedPreferences sp = getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE);
+            return sp.getString(JarvisAccessibilityService.KEY_PATHS, "[]");
+        }
+
+        @JavascriptInterface
+        public void clearLearnedPaths() {
+            getSharedPreferences(JarvisAccessibilityService.PREFS_PATHS, MODE_PRIVATE)
+                    .edit().putString(JarvisAccessibilityService.KEY_PATHS, "[]").apply();
+        }
+
+        @JavascriptInterface
+        public boolean clickScreenText(String text) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.clickByText(text);
+        }
+
+        @JavascriptInterface
+        public boolean typeOnScreen(String text) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.typeText(text);
+        }
+
+        @JavascriptInterface
+        public boolean scrollScreen(String direction) {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.scroll(direction);
+        }
+
+        @JavascriptInterface
+        public boolean pressBackNav() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+        }
+
+        @JavascriptInterface
+        public boolean pressHomeNav() {
+            JarvisAccessibilityService svc = JarvisAccessibilityService.getInstance();
+            return svc != null && svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        }
     }
 
     private synchronized void duckAudio() {
