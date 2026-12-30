@@ -35,6 +35,9 @@ memory/phone_routines.json
 memory/phone_taught.json
 memory/phone_events.json
 memory/phone_mobile_tasks.json
+memory/creator_long_term.json
+memory/creator_events.json
+memory/creator_tasks.json
 memory/telegram_calls/
 memory/telegram_call_media/
 memory/*.db

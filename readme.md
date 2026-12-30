@@ -174,6 +174,7 @@ Dependências opcionais adicionais:
 | `POST` | `/api/phone/taught/{id}/run` | Envia execução da tarefa ensinada ao PC |
 | `GET` / `POST` | `/api/phone/languages` / `/api/phone/language` | Lista e sincroniza os 30 idiomas de interface e voz |
 | `POST` | `/api/phone/sync` | Sincronização bidirecional (memórias, eventos e tarefas móveis ⇄ agenda, tarefas em execução/concluídas e memórias do PC) |
+| `POST` | `/api/creator/sync` | Mesclagem simultânea LWW de memória, eventos e tarefas entre **Jarvis PC** e **Jarvis Creator** (Gemma, Nível 5) |
 | `GET` / `DELETE` | `/api/phone/voice-id/status` / `/api/phone/voice-id` | Consulta ou remove a biometria por voz (Voice ID) local |
 | `POST` | `/api/phone/voice-id/enroll` / `verify` / `toggle` | Cadastra amostra de voz, verifica locutor ou ativa/desativa Voice ID |
 | `GET` | `/api/phone/auth/levels` / `/api/phone/auth/session` | Lista os 5 níveis RBAC ou consulta a sessão ativa |

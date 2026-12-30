@@ -863,6 +863,72 @@ def build_phone_router(
         sess = _active_rbac_session(req)
         return bool(sess is not None and sess.level >= int(access_levels.AccessLevel.LEVEL_5))
 
+    @router.post("/api/creator/sync")
+    async def creator_sync_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+
+        from core import security_gate
+        from memory import memory_merge
+
+        incoming_mem = body.get("memory") if isinstance(body.get("memory"), dict) else {}
+        # Drop any entry containing secret patterns before merging into PC memory
+        sanitized_mem: dict[str, Any] = {}
+        for cat in memory_merge.CATEGORIES:
+            bucket = incoming_mem.get(cat)
+            if not isinstance(bucket, dict):
+                continue
+            clean_bucket: dict[str, Any] = {}
+            for k, entry in bucket.items():
+                val = entry.get("value", "") if isinstance(entry, dict) else str(entry or "")
+                if _contains_sensitive_secret(f"{k} {val}"):
+                    continue
+                clean_bucket[str(k)] = entry
+            sanitized_mem[cat] = clean_bucket
+        if isinstance(incoming_mem.get("sessions"), list):
+            sanitized_mem["sessions"] = incoming_mem["sessions"]
+
+        merged_mem, stats = memory_merge.merge_into_local(sanitized_mem)
+
+        incoming_events = [
+            ev for ev in (body.get("events") or [])
+            if isinstance(ev, dict) and not _contains_sensitive_secret(str(ev.get("text") or ""))
+        ]
+        merged_events = memory_merge.merge_event_lists(_read_list_file(MOBILE_EVENTS_FILE), incoming_events)
+        _write_list_file(MOBILE_EVENTS_FILE, merged_events)
+
+        incoming_tasks = [
+            tk for tk in (body.get("tasks") or [])
+            if isinstance(tk, dict) and not _contains_sensitive_secret(str(tk.get("title") or ""))
+        ]
+        merged_tasks = memory_merge.merge_task_lists(_read_list_file(MOBILE_TASKS_FILE), incoming_tasks)
+        _write_list_file(MOBILE_TASKS_FILE, merged_tasks)
+
+        digest = memory_merge.compute_memory_digest(merged_mem)
+        synced_at = dt.datetime.now().isoformat(timespec="seconds")
+        security_gate.audit(
+            "creator_memory_sync",
+            level=5,
+            client_id=_client_id(req),
+            allowed=True,
+            detail="Simultaneous LWW memory merge with Jarvis Creator",
+            meta=stats,
+        )
+        return JSONResponse({
+            "ok": True,
+            "merged_memory": merged_mem,
+            "events": merged_events[:80],
+            "tasks": merged_tasks[:80],
+            "digest": digest,
+            "stats": stats,
+            "synced_at": synced_at,
+        })
+
     @router.get("/api/phone/auth/levels")
     async def phone_auth_levels(req: Request):
         if not _phone_auth(req):
