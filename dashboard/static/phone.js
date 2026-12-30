@@ -3,6 +3,7 @@
  */
 (() => {
   const KEY_STORAGE = 'jarvis_phone_key';
+  const RBAC_TOKEN_STORAGE = 'jarvis_rbac_session';
   const PREFS_STORAGE = 'jarvis_phone_prefs'; // visual & voice prefs only, never memory/keys
 
   const defaultPrefs = {
@@ -14,6 +15,9 @@
   };
 
   let phoneKey = '';
+  let rbacToken = '';
+  let lastChallenge = '';
+  try { rbacToken = localStorage.getItem(RBAC_TOKEN_STORAGE) || ''; } catch (_) {}
   let prefs = loadPrefs();
   let ws = null;
   let wsTimer = null;
@@ -85,7 +89,9 @@
   }
 
   function headers(extra) {
-    return Object.assign({ 'X-Jarvis-Phone': phoneKey }, extra || {});
+    const base = { 'X-Jarvis-Phone': phoneKey };
+    if (rbacToken) base['X-Jarvis-Session'] = rbacToken;
+    return Object.assign(base, extra || {});
   }
 
   async function api(path, opts) {
@@ -553,7 +559,7 @@
     else stopCamera();
     if (tab === 'memory') { renderSyncSnapshot(); loadMemory($('mem-search').value.trim()); loadTasks(); }
     if (tab === 'routines') { loadRoutines(); loadTaught(); }
-    if (tab === 'settings') { checkStatus(); loadVoiceIdStatus(); }
+    if (tab === 'settings') { checkStatus(); loadVoiceIdStatus(); loadRbacSession(); }
   }
 
   function showPair(errText) {
@@ -576,6 +582,7 @@
       await loadHistory();
       await runSync(false);
       await loadVoiceIdStatus();
+      await loadRbacSession();
       connectWS();
       if (syncTimer) clearInterval(syncTimer);
       syncTimer = setInterval(() => {
@@ -835,6 +842,178 @@
         loadVoiceIdStatus();
       } catch (err) {
         $('vid-status').textContent = 'Erro: ' + err.message;
+      }
+    };
+  }
+
+  // ── RBAC 5-Level Access Control + 3-attempt Voice ID + Biometric Fallback ──
+  function setRbacToken(tok) {
+    rbacToken = tok || '';
+    try {
+      if (rbacToken) localStorage.setItem(RBAC_TOKEN_STORAGE, rbacToken);
+      else localStorage.removeItem(RBAC_TOKEN_STORAGE);
+    } catch (_) {}
+  }
+
+  async function loadRbacSession() {
+    const info = $('rbac-session-info');
+    const lockBtn = $('rbac-lock-btn');
+    const bioBtn = $('rbac-bio-btn');
+    const voiceBtn = $('rbac-voice-login-btn');
+    if (!info) return;
+    try {
+      const data = await api('/api/phone/auth/session');
+      if (data.authenticated && data.session) {
+        const s = data.session;
+        const lvName = (s.level_info && s.level_info.name) || '';
+        info.textContent = `Sessão ativa: ${s.name || s.user_id} · Nível ${s.level}${lvName ? ' (' + lvName + ')' : ''} · via ${s.auth_method}`;
+        if (lockBtn) lockBtn.style.display = '';
+        if (bioBtn) bioBtn.style.display = 'none';
+        if (voiceBtn) voiceBtn.textContent = 'Trocar por Voz (2,5s)';
+      } else {
+        const attempts = data.voice_attempts || 0;
+        const maxAtt = data.max_voice_attempts || 3;
+        const usersCount = data.users_count || 0;
+        info.textContent = usersCount === 0
+          ? 'Nenhum usuário RBAC cadastrado. Use o formulário abaixo para criar o Nível 5 inicial.'
+          : `Sem sessão ativa · Tentativas de voz: ${attempts}/${maxAtt}`;
+        if (lockBtn) lockBtn.style.display = 'none';
+        if (bioBtn) bioBtn.style.display = data.fallback_required ? '' : 'none';
+        if (voiceBtn) voiceBtn.textContent = 'Entrar por Voz (2,5s)';
+      }
+    } catch (err) {
+      info.textContent = 'RBAC indisponível: ' + err.message;
+    }
+  }
+
+  function runAndroidBiometricSign(challenge) {
+    return new Promise((resolve, reject) => {
+      if (!window.JarvisAndroid || typeof window.JarvisAndroid.signBiometricChallenge !== 'function') {
+        reject(new Error('BiometricPrompt nativo disponível apenas no app Android.'));
+        return;
+      }
+      const cbName = '__jarvisBioCb_' + Date.now();
+      window[cbName] = (res) => {
+        try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+        if (res && res.ok) resolve(res);
+        else reject(new Error((res && res.error) || 'Falha biométrica no dispositivo.'));
+      };
+      window.JarvisAndroid.signBiometricChallenge(challenge, cbName);
+    });
+  }
+
+  async function triggerBiometricFallback(challenge) {
+    const msg = $('rbac-msg');
+    if (msg) msg.textContent = 'Acionando impressão digital (BiometricPrompt)…';
+    try {
+      const ch = challenge || lastChallenge;
+      let uid = '';
+      try { uid = localStorage.getItem('jarvis_rbac_last_user') || ''; } catch (_) {}
+      if (!uid) {
+        uid = (window.prompt('Informe seu usuário (user_id) para validar a digital:', '') || '').trim();
+      }
+      if (!uid) throw new Error('Usuário obrigatório para o fallback biométrico.');
+      const signed = await runAndroidBiometricSign(ch);
+      const data = await api('/api/phone/auth/biometric-fallback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: uid,
+          challenge: ch,
+          signature_b64: signed.signature_b64,
+        }),
+      });
+      if (data.session_token) setRbacToken(data.session_token);
+      try { localStorage.setItem('jarvis_rbac_last_user', uid); } catch (_) {}
+      if (msg) msg.textContent = `Sessão liberada por digital! Nível ${data.session.level}.`;
+      await loadRbacSession();
+    } catch (err) {
+      if (msg) msg.textContent = 'Fallback biométrico negado: ' + err.message;
+    }
+  }
+
+  if ($('rbac-voice-login-btn')) {
+    $('rbac-voice-login-btn').onclick = async () => {
+      const msg = $('rbac-msg');
+      if (msg) msg.textContent = 'Gravando voz para login (2,5s)… fale agora!';
+      try {
+        const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        const fd = new FormData();
+        fd.append('file', wav, 'login.wav');
+        const res = await fetch('/api/phone/auth/voice-login', { method: 'POST', headers: headers(), body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          if (data.session_token) setRbacToken(data.session_token);
+          if (msg) msg.textContent = `Bem-vindo, ${data.session.name || data.session.user_id}! Nível ${data.session.level}.`;
+          await loadRbacSession();
+          return;
+        }
+        if (data.fallback_required && data.challenge) {
+          lastChallenge = data.challenge;
+          if ($('rbac-bio-btn')) $('rbac-bio-btn').style.display = '';
+          if (msg) msg.textContent = '3 falhas de voz. Acionando fallback por impressão digital…';
+          await triggerBiometricFallback(data.challenge);
+        } else {
+          if (msg) msg.textContent = data.error || `Voz não reconhecida (${data.attempts || 0}/${data.max_attempts || 3}).`;
+          await loadRbacSession();
+        }
+      } catch (err) {
+        if (msg) msg.textContent = 'Falha no login por voz: ' + err.message;
+      }
+    };
+  }
+
+  if ($('rbac-bio-btn')) {
+    $('rbac-bio-btn').onclick = () => triggerBiometricFallback(lastChallenge);
+  }
+
+  if ($('rbac-lock-btn')) {
+    $('rbac-lock-btn').onclick = async () => {
+      const msg = $('rbac-msg');
+      try {
+        await api('/api/phone/auth/lock', { method: 'POST' });
+        setRbacToken('');
+        lastChallenge = '';
+        if (msg) msg.textContent = 'Sessão bloqueada manualmente.';
+        await loadRbacSession();
+      } catch (err) {
+        if (msg) msg.textContent = 'Erro ao bloquear: ' + err.message;
+      }
+    };
+  }
+
+  if ($('rbac-enroll-btn')) {
+    $('rbac-enroll-btn').onclick = async () => {
+      const msg = $('rbac-msg');
+      const name = ($('rbac-new-name') && $('rbac-new-name').value.trim()) || '';
+      const level = parseInt(($('rbac-new-level') && $('rbac-new-level').value) || '1', 10);
+      const rawContacts = ($('rbac-new-contacts') && $('rbac-new-contacts').value.trim()) || '';
+      if (!name) {
+        if (msg) msg.textContent = 'Informe o nome do usuário antes de cadastrar.';
+        return;
+      }
+      if (msg) msg.textContent = 'Gravando amostra vocal (2,5s) e obtendo chave biométrica…';
+      try {
+        const wav = await window.JarvisMobileAgent.recordWav(2.5);
+        let pubPem = '';
+        if (window.JarvisAndroid && typeof window.JarvisAndroid.getBiometricPublicKey === 'function') {
+          pubPem = window.JarvisAndroid.getBiometricPublicKey() || '';
+        }
+        const fd = new FormData();
+        fd.append('file', wav, 'enroll.wav');
+        fd.append('name', name);
+        fd.append('level', String(level));
+        if (rawContacts) fd.append('allowed_contacts', rawContacts);
+        if (pubPem) fd.append('biometric_public_key_pem', pubPem);
+        const res = await fetch('/api/phone/auth/enroll', { method: 'POST', headers: headers(), body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (msg) msg.textContent = `Usuário ${data.user.name || data.user.user_id} cadastrado (Nível ${data.user.level}).`;
+        if ($('rbac-new-name')) $('rbac-new-name').value = '';
+        if ($('rbac-new-contacts')) $('rbac-new-contacts').value = '';
+        await loadRbacSession();
+      } catch (err) {
+        if (msg) msg.textContent = 'Falha ao cadastrar usuário: ' + err.message;
       }
     };
   }

@@ -15,6 +15,10 @@ config/certs/
 config/whatsapp_web/
 # Local Voice ID biometrics (never committed)
 config/voiceid/
+models/voice/
+# RBAC users registry & local security audit log
+config/rbac_users.json
+logs/security_audit.jsonl
 integrations/meowcaller/.build-work/
 .meow-test-work/
 # Google OAuth tokens and client secrets (Gmail / Calendar plugins)

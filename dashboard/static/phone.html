@@ -196,6 +196,32 @@
           <div id="gemma-cfg-status" class="card-sub"></div>
         </div>
 
+        <div class="card" id="rbac-card">
+          <span class="card-title">Controle de Acesso (RBAC — Níveis 1 a 5)</span>
+          <div id="rbac-session-info" class="card-sub">Verificando sessão…</div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button id="rbac-voice-login-btn" class="btn btn-primary btn-sm">Entrar por Voz (2,5s)</button>
+            <button id="rbac-bio-btn" class="btn btn-sm" style="display:none;">Usar Digital (Fallback)</button>
+            <button id="rbac-lock-btn" class="btn btn-danger btn-sm" style="display:none;">Bloquear / Trocar</button>
+          </div>
+          <div id="rbac-msg" class="card-sub" style="margin-top:4px;"></div>
+          <details id="rbac-enroll-box" style="margin-top:10px;">
+            <summary class="label" style="cursor:pointer;">Cadastrar novo usuário (Nível 5 / Inicial)</summary>
+            <div style="display:grid;gap:6px;margin-top:8px;">
+              <input id="rbac-new-name" class="input" type="text" placeholder="Nome do usuário (ex.: João)">
+              <select id="rbac-new-level" class="select">
+                <option value="1">Nível 1 — Consultas e Buscas</option>
+                <option value="2">Nível 2 — Local / Offline / Leitura</option>
+                <option value="3">Nível 3 — Comunicação Externa</option>
+                <option value="4">Nível 4 — Projetos / Código / Multiagente</option>
+                <option value="5">Nível 5 — Acesso Completo (Criador)</option>
+              </select>
+              <input id="rbac-new-contacts" class="input" type="text" placeholder="Contatos permitidos Nível 3 (opcional, separados por vírgula)">
+              <button id="rbac-enroll-btn" class="btn btn-primary btn-sm">Gravar voz + registrar digital</button>
+            </div>
+          </details>
+        </div>
+
         <div class="card">
           <span class="card-title">Biometria por Voz (Voice ID)</span>
           <div id="vid-status" class="card-sub">Verificando estado da biometria…</div>
@@ -258,7 +284,7 @@
           <span class="card-title">Privacidade e Arquitetura</span>
           <div class="card-sub">
             • O agente móvel executa tarefas leves via Gemma local e sincroniza memórias, agenda e tarefas bidirecionalmente com o PC.<br>
-            • Biometria por voz (Voice ID) processada e armazenada apenas localmente em <code>config/voiceid/</code>.<br>
+            • Biometria por voz (Voice ID) e perfis RBAC armazenados localmente em <code>models/voice/</code> (ignorados no Git).<br>
             • Nenhuma chave de API (Gemini, OpenAI, etc.) é enviada ao celular.
           </div>
         </div>

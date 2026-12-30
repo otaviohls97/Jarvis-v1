@@ -104,9 +104,23 @@ Conecte o celular ao **Jarvis** pela rede local ou pela internet, mantendo **tod
   - **Linux/macOS**: AES-256-GCM com chave gerenciada pelo keyring do sistema operacional (`core/oskey.py`) ou arquivo privado `0600`.
   - Protege automaticamente `gemini_api_key`, tokens de bots/integrações e chaves de provedores em `config/api_keys.json` (com permissão `0600` no POSIX).
   - Migração idempotente de arquivos legados em texto puro via `memory.config_manager.protect_stored_secrets()`.
-- **Proteção contra vazamento**: arquivos sensíveis (`config/api_keys.json`, `config/phone.key`, `config/certs/`, `memory/long_term.json`, `memory/phone_*.json`) estão no `.gitignore`.
+- **Proteção contra vazamento**: arquivos sensíveis (`config/api_keys.json`, `config/phone.key`, `config/rbac_users.json`, `config/certs/`, `models/voice/`, `logs/security_audit.jsonl`, `memory/long_term.json`, `memory/phone_*.json`) estão no `.gitignore`.
 - **Bloqueio de segredos na memória**: o aplicativo móvel bloqueia automaticamente o salvamento de senhas, tokens, códigos de verificação e números de cartão.
 - **Bloqueio de tela e confirmações**: suporte a PIN de desbloqueio (`core/inputlock.py`), reconhecimento facial local (`models/face/`) e confirmações explícitas para ações sensíveis (`core/confirm.py`).
+
+### Controle de Acesso (RBAC — Níveis 1 a 5) e Autenticação em Duas Etapas
+- **Arquitetura**:
+  - `core/access_levels.py`: enum hierárquico (`LEVEL_1` a `LEVEL_5`) e mapeamento de permissões para todas as ferramentas de `actions/` e `agents/` (ferramentas desconhecidas adotam *fail-closed* exigindo Nível 5).
+  - `core/voice_id.py`: biometria vocal offline multiusuário com perfis armazenados localmente em `models/voice/` (referenciados em `config/rbac_users.json`), contador de até **3 tentativas** de login por voz e verificação criptográfica de assinatura EC P-256/RSA.
+  - `core/security_gate.py`: middleware central *fail-closed* com validação contínua de locutor, sessões sem expiração automática por inatividade (encerradas apenas por bloqueio/troca manual) e log local de auditoria sanitizado (`logs/security_audit.jsonl`).
+- **Fallback biométrico Android**: após 3 falhas de reconhecimento por voz no aplicativo móvel (`android_app/jarvis-companion.apk`), o app aciona automaticamente a API nativa `BiometricPrompt` vinculada a uma chave EC P-256 no **Android Keystore** para assinar um desafio único emitido pelo PC — sem nunca exportar a imagem bruta da impressão digital.
+- **Hierarquia de níveis**:
+  - **Nível 1**: perguntas e respostas gerais, busca na web, previsão do tempo, voos e resumo de vídeos.
+  - **Nível 2**: herda Nível 1 + execução local/offline (Ollama/LM Studio), busca/leitura de documentos locais e agentes especialistas em modo leitura/análise.
+  - **Nível 3**: herda Níveis 1–2 + comunicação externa (Instagram/Postiz, WhatsApp/Meowcaller, Telegram), respeitando lista opcional de contatos permitidos (`allowed_contacts`).
+  - **Nível 4**: herda Níveis 1–3 + criação/gestão de projetos, geração/execução controlada de código, orquestração multiagente (LangGraph/CrewAI), rotinas e workflows n8n.
+  - **Nível 5**: acesso completo (criador) — cofre de segredos (`core/secretstore.py`), memória de longo prazo, cadastro/remoção de usuários RBAC, dispositivos pareados, configurações de segurança e controle irrestrito do computador com confirmações para ações destrutivas.
+- **Auditoria**: todas as sessões ativas, tentativas de login, falhas vocais, acionamentos do fallback biométrico, bloqueios manuais, acessos negados e ações executadas nos Níveis 3, 4 e 5 são registrados em `logs/security_audit.jsonl` sem expor segredos, áudios brutos ou assinaturas.
 
 ---
 
@@ -157,6 +171,13 @@ Dependências opcionais adicionais:
 | `POST` | `/api/phone/sync` | Sincronização bidirecional (memórias, eventos e tarefas móveis ⇄ agenda, tarefas em execução/concluídas e memórias do PC) |
 | `GET` / `DELETE` | `/api/phone/voice-id/status` / `/api/phone/voice-id` | Consulta ou remove a biometria por voz (Voice ID) local |
 | `POST` | `/api/phone/voice-id/enroll` / `verify` / `toggle` | Cadastra amostra de voz, verifica locutor ou ativa/desativa Voice ID |
+| `GET` | `/api/phone/auth/levels` / `/api/phone/auth/session` | Lista os 5 níveis RBAC ou consulta a sessão ativa |
+| `POST` | `/api/phone/auth/enroll` | Cadastra usuário com nível, Voice ID e chave pública biométrica (Nível 5 ou inicial) |
+| `POST` | `/api/phone/auth/voice-login` | Valida tentativa de login por voz (até 3 tentativas antes do fallback) |
+| `POST` | `/api/phone/auth/biometric-fallback` | Valida desafio assinado pela digital no Android Keystore após 3 falhas de voz |
+| `POST` | `/api/phone/auth/lock` | Bloqueia/encerra manualmente a sessão ativa |
+| `GET` / `DELETE` | `/api/phone/auth/users` / `/api/phone/auth/users/{id}` | Lista ou remove usuários RBAC (Nível 5) |
+| `GET` | `/api/phone/auth/audit` | Consulta o log local sanitizado de auditoria (Nível 5) |
 | `GET` | `/api/phone/brief` | Resumo do dia com métricas do PC e contagens |
 | `GET` | `/api/phone/tasks` | Lista tarefas recentes em segundo plano |
 | `WS` | `/ws` | Canal em tempo real (aceita `token` ou `phone_key`) |

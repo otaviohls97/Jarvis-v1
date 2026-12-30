@@ -412,6 +412,143 @@ class DashboardPhoneApiTests(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertNotEqual(r1.json()["filename"], r2.json()["filename"])
 
+    def test_rbac_auth_enroll_voice_login_fallback_lock_and_audit(self):
+        import base64
+        import io
+        import math
+        import wave
+        import numpy as np
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from core import security_gate, voice_id
+
+        def make_wav(f0: float) -> bytes:
+            sr = 16000
+            t = np.arange(int(sr * 1.4), dtype=np.float32) / sr
+            sig = (
+                0.50 * np.sin(2 * math.pi * f0 * t)
+                + 0.25 * np.sin(2 * math.pi * (2 * f0) * t)
+                + 0.12 * np.sin(2 * math.pi * (3 * f0) * t)
+            )
+            env = 0.55 + 0.45 * np.sin(2 * math.pi * 3.0 * t)
+            pcm = np.clip(sig * env * 0.45 * 32767.0, -32768, 32767).astype("<i2").tobytes()
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                wf.writeframes(pcm)
+            return buf.getvalue()
+
+        tmp = Path(self._tmp.name)
+        vdir = tmp / "models" / "voice"
+        key = phone_link.pair()
+        hdr = {"X-Jarvis-Phone": key}
+
+        priv = ec.generate_private_key(ec.SECP256R1())
+        pub_pem = priv.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("ascii")
+
+        owner_wav = make_wav(130.0)
+        rng = np.random.default_rng(99)
+        noise_pcm = np.clip(rng.normal(0, 0.35, int(16000 * 1.4)) * 32767.0, -32768, 32767).astype("<i2").tobytes()
+        nbuf = io.BytesIO()
+        with wave.open(nbuf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(noise_pcm)
+        stranger_wav = nbuf.getvalue()
+
+        with mock.patch.object(voice_id, "VOICEID_DIR", vdir), \
+             mock.patch.object(voice_id, "USERS_FILE", tmp / "config" / "rbac_users.json"), \
+             mock.patch.object(voice_id, "MODEL_FILE", vdir / "missing.onnx"), \
+             mock.patch.object(security_gate, "AUDIT_LOG_FILE", tmp / "logs" / "audit.jsonl"):
+            security_gate.clear_all_sessions()
+
+            # Bootstrap first user -> forced to Level 5
+            enr = self.client.post(
+                "/api/phone/auth/enroll",
+                headers=hdr,
+                files={"file": ("owner.wav", owner_wav, "audio/wav")},
+                data={
+                    "name": "Criador",
+                    "level": "2",  # forced to 5 on bootstrap
+                    "biometric_public_key_pem": pub_pem,
+                },
+            )
+            self.assertEqual(enr.status_code, 200, enr.text)
+            self.assertEqual(enr.json()["user"]["level"], 5)
+
+            # Without L5 session, enrolling another user is denied
+            denied_enr = self.client.post(
+                "/api/phone/auth/enroll",
+                headers=hdr,
+                files={"file": ("g.wav", stranger_wav, "audio/wav")},
+                data={"name": "Guest", "level": "1"},
+            )
+            self.assertEqual(denied_enr.status_code, 403)
+
+            # 3 failed voice login attempts -> returns challenge for biometric fallback
+            challenge = ""
+            for attempt in (1, 2, 3):
+                r = self.client.post(
+                    "/api/phone/auth/voice-login",
+                    headers=hdr,
+                    files={"file": ("bad.wav", stranger_wav, "audio/wav")},
+                )
+                self.assertEqual(r.status_code, 401, r.text)
+                if attempt < 3:
+                    self.assertFalse(r.json().get("fallback_required"))
+                else:
+                    self.assertTrue(r.json().get("fallback_required"))
+                    challenge = r.json()["challenge"]
+            self.assertTrue(bool(challenge))
+
+            # Sign challenge with EC P-256 key (simulating Android Keystore BiometricPrompt)
+            sig_b64 = base64.b64encode(
+                priv.sign(challenge.encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+            ).decode("ascii")
+            fb = self.client.post(
+                "/api/phone/auth/biometric-fallback",
+                headers=hdr,
+                json={"user_id": enr.json()["user"]["user_id"], "challenge": challenge, "signature_b64": sig_b64},
+            )
+            self.assertEqual(fb.status_code, 200, fb.text)
+            sess_tok = fb.json()["session_token"]
+            self.assertEqual(fb.json()["session"]["level"], 5)
+
+            auth_hdr = {**hdr, "X-Jarvis-Session": sess_tok}
+
+            # Continuous speaker verification rejects stranger voice on /api/phone/command
+            bad_cmd = self.client.post(
+                "/api/phone/command",
+                headers=auth_hdr,
+                json={"text": "abrir arquivos", "voice_audio_b64": base64.b64encode(stranger_wav).decode("ascii")},
+            )
+            self.assertEqual(bad_cmd.status_code, 403)
+
+            # Matching speaker passes
+            ok_cmd = self.client.post(
+                "/api/phone/command",
+                headers=auth_hdr,
+                json={"text": "status", "voice_audio_b64": base64.b64encode(owner_wav).decode("ascii")},
+            )
+            self.assertEqual(ok_cmd.status_code, 200, ok_cmd.text)
+
+            # Audit log contains recorded events
+            aud = self.client.get("/api/phone/auth/audit", headers=auth_hdr)
+            self.assertEqual(aud.status_code, 200)
+            self.assertGreaterEqual(len(aud.json()["entries"]), 1)
+
+            # Manual lock ends session
+            lk = self.client.post("/api/phone/auth/lock", headers=auth_hdr)
+            self.assertEqual(lk.status_code, 200)
+            st = self.client.get("/api/phone/auth/session", headers=auth_hdr)
+            self.assertFalse(st.json()["authenticated"])
+
 
 if __name__ == "__main__":
     unittest.main()

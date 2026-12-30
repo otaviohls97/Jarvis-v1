@@ -333,6 +333,52 @@ def build_phone_router(
         text = str(body.get("text") or "").strip()
         if not text:
             return JSONResponse({"ok": False, "error": "Empty command"}, status_code=400)
+        # Continuous speaker verification & RBAC check
+        audio_b64 = str(body.get("voice_audio_b64") or body.get("audio_b64") or "").strip()
+        tool_name = str(body.get("tool") or "general_qa").strip() or "general_qa"
+        sess = _active_rbac_session(req)
+        if audio_b64 or sess is not None:
+            import base64
+            from core import security_gate, voice_id
+            decoded_audio = None
+            if audio_b64:
+                try:
+                    raw = audio_b64.split(",", 1)[1] if "," in audio_b64 else audio_b64
+                    audio_bytes = base64.b64decode(raw, validate=True)
+                    decoded_audio = voice_id.audio_from_bytes(audio_bytes)
+                except Exception:
+                    security_gate.audit(
+                        "speaker_verify_invalid_audio",
+                        user_id=sess.user_id if sess else "",
+                        level=sess.level if sess else None,
+                        client_id=_client_id(req),
+                        allowed=False,
+                        detail="Invalid base64 voice audio",
+                    )
+                    return JSONResponse(
+                        {"ok": False, "error": "Invalid voice audio payload"},
+                        status_code=400,
+                    )
+            decision = security_gate.authorize(
+                tool_name,
+                body.get("args") if isinstance(body.get("args"), dict) else None,
+                session=sess,
+                client_id=_client_id(req),
+                audio=decoded_audio,
+                target_contact=str(body.get("target_contact") or ""),
+            )
+            if not decision.allowed:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "error": decision.reason,
+                        "required_level": decision.required_level,
+                        "user_level": decision.user_level,
+                        "speaker_verified": decision.speaker_verified,
+                        "voice_score": decision.voice_score,
+                    },
+                    status_code=403,
+                )
         await _enqueue(text)
         return JSONResponse({"ok": True})
 
@@ -796,6 +842,359 @@ def build_phone_router(
                 "backend": voice_id.backend_name(),
             },
         })
+
+    # ── RBAC 5-level 2FA Auth (Voice ID -> 3 attempts -> BiometricPrompt) ─────
+
+    def _client_id(req: Request) -> str:
+        hdr = req.headers.get("x-jarvis-device", "").strip()
+        if hdr:
+            return hdr[:80]
+        client = getattr(req, "client", None)
+        return str(getattr(client, "host", "") or "default")[:80]
+
+    def _active_rbac_session(req: Request):
+        from core import security_gate
+        sess_tok = req.headers.get("x-jarvis-session", "").strip()
+        return security_gate.get_session(token=sess_tok, client_id=_client_id(req))
+
+    def _require_level_5(req: Request) -> bool:
+        from core import access_levels
+        sess = _active_rbac_session(req)
+        return bool(sess is not None and sess.level >= int(access_levels.AccessLevel.LEVEL_5))
+
+    @router.get("/api/phone/auth/levels")
+    async def phone_auth_levels(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import access_levels
+
+        return JSONResponse({"ok": True, "levels": access_levels.list_levels()})
+
+    @router.get("/api/phone/auth/session")
+    async def phone_auth_session(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import voice_id
+
+        cid = _client_id(req)
+        sess = _active_rbac_session(req)
+        attempts = voice_id.get_attempts(cid)
+        return JSONResponse({
+            "ok": True,
+            "authenticated": sess is not None,
+            "session": sess.public_view() if sess else None,
+            "voice_attempts": attempts,
+            "max_voice_attempts": voice_id.MAX_VOICE_ATTEMPTS,
+            "fallback_required": attempts >= voice_id.MAX_VOICE_ATTEMPTS,
+            "users_count": voice_id.user_count(),
+        })
+
+    @router.post("/api/phone/auth/enroll")
+    async def phone_auth_enroll(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        import base64
+        from core import access_levels, security_gate, voice_id
+
+        # Require Level 5 session unless bootstrapping the very first user (creator)
+        existing_count = voice_id.user_count()
+        active = _active_rbac_session(req)
+        if existing_count > 0 and (active is None or active.level < int(access_levels.AccessLevel.LEVEL_5)):
+            security_gate.audit(
+                "enroll_denied",
+                user_id=active.user_id if active else "",
+                level=active.level if active else None,
+                client_id=_client_id(req),
+                allowed=False,
+                detail="Only Level 5 can enroll new users",
+            )
+            return JSONResponse({"ok": False, "error": "Apenas Nível 5 pode cadastrar usuários."}, status_code=403)
+
+        content_type = (req.headers.get("content-type") or "").lower()
+        audio = None
+        embedding = None
+        user_id = ""
+        name = ""
+        level_raw: Any = 1
+        bio_pub = ""
+        contacts_raw: Any = None
+        reset = False
+
+        if "multipart/form-data" in content_type:
+            form = await req.form()
+            user_id = str(form.get("user_id") or form.get("name") or "").strip()
+            name = str(form.get("name") or user_id).strip()
+            level_raw = form.get("level") if form.get("level") is not None else 5 if existing_count == 0 else 1
+            bio_pub = str(form.get("biometric_public_key_pem") or form.get("biometric_public_key") or "").strip()
+            raw_contacts = str(form.get("allowed_contacts") or "").strip()
+            if raw_contacts:
+                contacts_raw = [c.strip() for c in raw_contacts.split(",") if c.strip()]
+            reset = str(form.get("reset") or "").lower() in ("1", "true", "yes")
+            upload = form.get("file") or form.get("audio")
+            if upload is not None and hasattr(upload, "read"):
+                raw_bytes = await upload.read()
+                if raw_bytes:
+                    audio = voice_id.audio_from_bytes(raw_bytes)
+            emb_str = str(form.get("embedding") or "").strip()
+            if emb_str:
+                embedding = json.loads(emb_str)
+        else:
+            body, err = await _parse_json_object(req)
+            if err:
+                return err
+            user_id = str(body.get("user_id") or body.get("name") or "").strip()
+            name = str(body.get("name") or user_id).strip()
+            level_raw = body.get("level") if body.get("level") is not None else (5 if existing_count == 0 else 1)
+            bio_pub = str(body.get("biometric_public_key_pem") or body.get("biometric_public_key") or "").strip()
+            if isinstance(body.get("allowed_contacts"), list):
+                contacts_raw = body.get("allowed_contacts")
+            reset = bool(body.get("reset"))
+            if body.get("audio_b64"):
+                try:
+                    raw_bytes = base64.b64decode(str(body["audio_b64"]))
+                    audio = voice_id.audio_from_bytes(raw_bytes)
+                except Exception:
+                    return JSONResponse({"ok": False, "error": "Invalid audio_b64"}, status_code=400)
+            if body.get("embedding") is not None:
+                embedding = body.get("embedding")
+
+        if not user_id:
+            return JSONResponse({"ok": False, "error": "user_id/name is required"}, status_code=400)
+        try:
+            # First bootstrapped user is forced to Level 5 (Creator)
+            target_level = 5 if existing_count == 0 else int(access_levels.normalize_level(level_raw))
+            created = voice_id.enroll_user(
+                user_id,
+                name=name or user_id,
+                level=target_level,
+                audio=audio,
+                embedding=embedding,
+                biometric_public_key_pem=bio_pub,
+                allowed_contacts=contacts_raw,
+                created_by=active.user_id if active else "bootstrap",
+                reset=reset,
+            )
+            security_gate.audit(
+                "user_enrolled",
+                user_id=created["user_id"],
+                level=created["level"],
+                client_id=_client_id(req),
+                allowed=True,
+                detail=f"Enrolled by {active.user_id if active else 'bootstrap'}",
+            )
+            return JSONResponse({"ok": True, "user": created})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @router.post("/api/phone/auth/voice-login")
+    async def phone_auth_voice_login(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        import base64
+        from core import security_gate, voice_id
+
+        cid = _client_id(req)
+        content_type = (req.headers.get("content-type") or "").lower()
+        raw_audio = b""
+        if "multipart/form-data" in content_type:
+            form = await req.form()
+            upload = form.get("file") or form.get("audio")
+            if upload is not None and hasattr(upload, "read"):
+                raw_audio = await upload.read()
+        else:
+            body, err = await _parse_json_object(req)
+            if err:
+                return err
+            if body.get("audio_b64"):
+                try:
+                    raw_audio = base64.b64decode(str(body["audio_b64"]))
+                except Exception:
+                    return JSONResponse({"ok": False, "error": "Invalid audio_b64"}, status_code=400)
+
+        if not raw_audio:
+            return JSONResponse({"ok": False, "error": "Audio sample required"}, status_code=400)
+
+        try:
+            audio = voice_id.audio_from_bytes(raw_audio)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        res = voice_id.identify_voice(audio)
+        if res.get("matched") and res.get("user_id"):
+            rec = voice_id.get_user(res["user_id"])
+            if rec:
+                sess = security_gate.open_session(rec, auth_method="voice_id", client_id=cid)
+                return JSONResponse({
+                    "ok": True,
+                    "authenticated": True,
+                    "session_token": sess.token,
+                    "session": sess.public_view(),
+                    "score": res.get("score"),
+                    "attempts": 0,
+                    "fallback_required": False,
+                })
+
+        attempts = voice_id.record_voice_failure(cid)
+        fallback_needed = attempts >= voice_id.MAX_VOICE_ATTEMPTS
+        challenge = security_gate.issue_challenge(cid) if fallback_needed else ""
+        security_gate.audit(
+            "voice_login_failed",
+            client_id=cid,
+            allowed=False,
+            detail=f"Attempt {attempts}/{voice_id.MAX_VOICE_ATTEMPTS}: {res.get('reason')}",
+            meta={"score": res.get("score"), "fallback_required": fallback_needed},
+        )
+        return JSONResponse(
+            {
+                "ok": False,
+                "authenticated": False,
+                "reason": res.get("reason", "speaker_mismatch"),
+                "score": res.get("score"),
+                "threshold": res.get("threshold"),
+                "attempts": attempts,
+                "max_attempts": voice_id.MAX_VOICE_ATTEMPTS,
+                "remaining_attempts": max(0, voice_id.MAX_VOICE_ATTEMPTS - attempts),
+                "fallback_required": fallback_needed,
+                "challenge": challenge,
+            },
+            status_code=401,
+        )
+
+    @router.post("/api/phone/auth/biometric-fallback")
+    async def phone_auth_biometric_fallback(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import security_gate, voice_id
+
+        cid = _client_id(req)
+        user_id = str(body.get("user_id") or "").strip()
+        challenge = str(body.get("challenge") or "").strip()
+        signature_b64 = str(body.get("signature_b64") or body.get("signature") or "").strip()
+
+        if not user_id or not challenge or not signature_b64:
+            security_gate.audit(
+                "biometric_fallback_failed",
+                user_id=user_id,
+                client_id=cid,
+                allowed=False,
+                detail="Missing user_id, challenge, or signature (fail-closed)",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "user_id, challenge e assinatura biométrica são obrigatórios."},
+                status_code=400,
+            )
+
+        rec = voice_id.get_user(user_id)
+        if not rec or not rec.get("biometric_public_key_pem"):
+            security_gate.audit(
+                "biometric_fallback_failed",
+                user_id=user_id,
+                client_id=cid,
+                allowed=False,
+                detail="User or biometric public key not registered",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "Usuário ou chave biométrica não cadastrada."},
+                status_code=401,
+            )
+
+        if not security_gate.consume_challenge(cid, challenge):
+            security_gate.audit(
+                "biometric_fallback_failed",
+                user_id=user_id,
+                level=int(rec.get("level", 1)),
+                client_id=cid,
+                allowed=False,
+                detail="Invalid or expired biometric challenge",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "Desafio biométrico inválido ou expirado."},
+                status_code=401,
+            )
+
+        if not voice_id.verify_biometric_signature(rec["biometric_public_key_pem"], challenge, signature_b64):
+            security_gate.audit(
+                "biometric_fallback_failed",
+                user_id=user_id,
+                level=int(rec.get("level", 1)),
+                client_id=cid,
+                allowed=False,
+                detail="Invalid Android Keystore biometric signature",
+            )
+            return JSONResponse(
+                {"ok": False, "error": "Assinatura biométrica inválida."},
+                status_code=401,
+            )
+
+        sess = security_gate.open_session(rec, auth_method="biometric_fallback", client_id=cid)
+        return JSONResponse({
+            "ok": True,
+            "authenticated": True,
+            "session_token": sess.token,
+            "session": sess.public_view(),
+        })
+
+    @router.post("/api/phone/auth/lock")
+    async def phone_auth_lock(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        from core import security_gate
+
+        sess_tok = req.headers.get("x-jarvis-session", "").strip()
+        locked = security_gate.lock_session(token=sess_tok, client_id=_client_id(req), reason="manual_lock")
+        return JSONResponse({"ok": True, "locked": locked, "authenticated": False})
+
+    @router.get("/api/phone/auth/users")
+    async def phone_auth_users(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import voice_id
+
+        if voice_id.user_count() > 0 and not _require_level_5(req):
+            return JSONResponse({"ok": False, "error": "Apenas Nível 5 pode listar usuários."}, status_code=403)
+        return JSONResponse({"ok": True, "users": voice_id.list_users()})
+
+    @router.delete("/api/phone/auth/users/{user_id}")
+    async def phone_auth_delete_user(req: Request, user_id: str):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        from core import security_gate, voice_id
+
+        if not _require_level_5(req):
+            return JSONResponse({"ok": False, "error": "Apenas Nível 5 pode remover usuários."}, status_code=403)
+        deleted = voice_id.delete_user(user_id)
+        security_gate.audit(
+            "user_deleted",
+            user_id=user_id,
+            level=5,
+            client_id=_client_id(req),
+            allowed=deleted,
+            detail="User removal by Level 5 admin",
+        )
+        return JSONResponse({"ok": True, "deleted": deleted})
+
+    @router.get("/api/phone/auth/audit")
+    async def phone_auth_audit(req: Request, limit: int = 80):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import security_gate
+
+        if not _require_level_5(req):
+            return JSONResponse({"ok": False, "error": "Apenas Nível 5 pode acessar o log de auditoria."}, status_code=403)
+        return JSONResponse({"ok": True, "entries": security_gate.read_audit_log(limit)})
 
     # ── Morning brief & background tasks ──────────────────────────────────────
 

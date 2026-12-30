@@ -107,6 +107,64 @@ class VoiceIdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             voice_id.enroll(_synth_voice(150.0, seconds=0.2))
 
+    def test_multi_user_identify_attempts_and_ecdsa_signature(self):
+        import base64
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        d = Path(self._tmp.name)
+        users_file = d / "config" / "rbac_users.json"
+        with mock.patch.object(voice_id, "USERS_FILE", users_file):
+            priv = ec.generate_private_key(ec.SECP256R1())
+            pub_pem = priv.public_key().public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            ).decode("ascii")
+
+            owner_v = _synth_voice(125.0)
+            guest_v = _synth_voice(260.0)
+            stranger_v = np.random.default_rng(77).normal(0, 0.35, len(owner_v)).astype(np.float32)
+
+            voice_id.enroll_user(
+                "creator",
+                name="Criador",
+                level=5,
+                audio=owner_v,
+                biometric_public_key_pem=pub_pem,
+            )
+            voice_id.enroll_user("guest", name="Convidado", level=1, audio=guest_v)
+            self.assertEqual(voice_id.user_count(), 2)
+
+            ident = voice_id.identify_voice(owner_v)
+            self.assertTrue(ident["matched"], ident)
+            self.assertEqual(ident["user_id"], "creator")
+
+            ident_guest = voice_id.identify_voice(guest_v)
+            self.assertTrue(ident_guest["matched"], ident_guest)
+            self.assertEqual(ident_guest["user_id"], "guest")
+
+            self.assertFalse(voice_id.verify_user_voice("creator", stranger_v)["verified"])
+
+            # 3-attempt counter triggers fallback on 3rd failure
+            cid = "dev-test"
+            voice_id.reset_attempts(cid)
+            self.assertEqual(voice_id.record_voice_failure(cid), 1)
+            self.assertFalse(voice_id.requires_biometric_fallback(cid))
+            self.assertEqual(voice_id.record_voice_failure(cid), 2)
+            self.assertFalse(voice_id.requires_biometric_fallback(cid))
+            self.assertEqual(voice_id.record_voice_failure(cid), 3)
+            self.assertTrue(voice_id.requires_biometric_fallback(cid))
+
+            # ECDSA P-256 signature verification
+            challenge = "jarvis-challenge-123"
+            sig_der = priv.sign(challenge.encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+            sig_b64 = base64.b64encode(sig_der).decode("ascii")
+            self.assertTrue(voice_id.verify_biometric_signature(pub_pem, challenge, sig_b64))
+            self.assertFalse(voice_id.verify_biometric_signature(pub_pem, "wrong-challenge", sig_b64))
+
+            self.assertTrue(voice_id.delete_user("guest"))
+            self.assertEqual(voice_id.user_count(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
