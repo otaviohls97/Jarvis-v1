@@ -161,6 +161,18 @@
     if (mem.memories.length) {
       lines.push('Memórias do celular hoje: ' + mem.memories.slice(0, 8).map((m) => `${m.key}=${m.value}`).join('; '));
     }
+    if (mem.device_context) {
+      const dc = mem.device_context;
+      if (dc.device && dc.device.model) {
+        lines.push(`Celular: ${dc.device.manufacturer || ''} ${dc.device.model} (Android ${dc.device.android_version || ''}, bateria ${dc.device.battery_percent ?? '?'}%, RAM livre ${dc.device.ram_free_mb ?? '?'} MB, disco livre ${dc.device.storage_free_gb ?? '?'} GB).`);
+      }
+      if (dc.notifications && dc.notifications.length) {
+        lines.push('Notificações recentes de outros apps: ' + dc.notifications.slice(0, 6).map((n) => `[${n.app}] ${n.title}: ${n.text}`).join(' | '));
+      }
+      if (dc.calendar && dc.calendar.length) {
+        lines.push('Próximos eventos do calendário: ' + dc.calendar.slice(0, 5).map((e) => `${e.start} ${e.title}`).join('; '));
+      }
+    }
     return lines.join('\n');
   }
 
@@ -742,6 +754,62 @@
     return String((part && part.text) || '').trim();
   }
 
+  function ingestDeviceContext() {
+    const bridge = window.JarvisAndroid;
+    if (!bridge) return { ok: false, reason: 'not_android' };
+    const parse = (raw, fb) => { try { return JSON.parse(raw || ''); } catch (_) { return fb; } };
+    const device = bridge.getDeviceInfo ? parse(bridge.getDeviceInfo(), {}) : {};
+    const network = bridge.getNetworkInfo ? parse(bridge.getNetworkInfo(), {}) : {};
+    const apps = bridge.getInstalledApps ? parse(bridge.getInstalledApps(), []) : [];
+    const notifications = bridge.getNotifications ? parse(bridge.getNotifications(30), []) : [];
+    const calendar = bridge.getUpcomingCalendarEvents ? parse(bridge.getUpcomingCalendarEvents(7), []) : [];
+
+    const safeNotifs = (Array.isArray(notifications) ? notifications : []).filter(
+      (n) => n && !hasSecret(`${n.title || ''} ${n.text || ''}`)
+    );
+    const safeCal = (Array.isArray(calendar) ? calendar : []).filter(
+      (c) => c && !hasSecret(`${c.title || ''} ${c.location || ''}`)
+    );
+
+    mem.device_context = {
+      updated_at: nowIso(),
+      device,
+      network,
+      apps_count: Array.isArray(apps) ? apps.length : 0,
+      apps: Array.isArray(apps) ? apps.slice(0, 60) : [],
+      notifications: safeNotifs.slice(0, 30),
+      calendar: safeCal.slice(0, 20),
+    };
+
+    if (!mem._ingested_ids || typeof mem._ingested_ids !== 'object') mem._ingested_ids = {};
+    let added = 0;
+    for (const n of safeNotifs.slice(0, 15)) {
+      if (n.id && !mem._ingested_ids[n.id]) {
+        mem._ingested_ids[n.id] = 1;
+        recordEvent(`[${n.app || n.package}] ${n.title || ''}: ${n.text || ''}`.trim(), 'app-notification');
+        added += 1;
+      }
+    }
+    for (const ev of safeCal.slice(0, 10)) {
+      const cid = `cal:${ev.start}:${ev.title}`;
+      if (!mem._ingested_ids[cid]) {
+        mem._ingested_ids[cid] = 1;
+        recordEvent(`Calendário (${ev.start}): ${ev.title}`, 'android-calendar');
+        added += 1;
+      }
+    }
+    persistMem();
+    return {
+      ok: true,
+      added_events: added,
+      apps_count: mem.device_context.apps_count,
+      notifications_count: mem.device_context.notifications.length,
+      calendar_count: mem.device_context.calendar.length,
+      device,
+      network,
+    };
+  }
+
   window.JarvisMobileAgent = {
     getMemory: () => mem,
     getConfig: () => cfg,
@@ -763,6 +831,7 @@
     flushPendingQueue,
     handleCommand,
     syncWithPC,
+    ingestDeviceContext,
     recordWav,
     enrollLocalVoice,
     identifyLocalVoice,

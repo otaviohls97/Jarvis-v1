@@ -3,6 +3,7 @@ package com.jarvis.companion;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,20 +12,29 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.hardware.biometrics.BiometricPrompt;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.Environment;
+import android.os.StatFs;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.AlarmClock;
+import android.provider.CalendarContract;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -45,6 +55,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -169,7 +180,8 @@ public class MainActivity extends Activity {
     private void requestRuntimePermissions() {
         String[] wanted = {
                 Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.READ_CALENDAR
         };
         List<String> missing = new ArrayList<>();
         for (String p : wanted) {
@@ -712,10 +724,17 @@ public class MainActivity extends Activity {
                     }
                     gemmaProgress = 100;
                     gemmaDownloading = false;
+                    prefs.edit()
+                            .putBoolean("gemma_installed", true)
+                            .putString("gemma_model_name", dest.getName())
+                            .putString("gemma_model_path", dest.getAbsolutePath())
+                            .apply();
                     JSONObject ok = new JSONObject();
                     ok.put("done", true);
                     ok.put("installed", true);
+                    ok.put("auto_configured", true);
                     ok.put("filename", dest.getName());
+                    ok.put("path", dest.getAbsolutePath());
                     ok.put("size_bytes", dest.length());
                     ok.put("progress", 100);
                     emitGemmaEvent(ok);
@@ -732,6 +751,194 @@ public class MainActivity extends Activity {
                     if (conn != null) conn.disconnect();
                 }
             }, "jarvis-gemma-dl").start();
+        }
+
+        // ── Device Context, Other Apps (Notifications) & Calendar ─────────────
+
+        @JavascriptInterface
+        public String getDeviceInfo() {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("manufacturer", Build.MANUFACTURER);
+                obj.put("model", Build.MODEL);
+                obj.put("android_version", Build.VERSION.RELEASE);
+                obj.put("sdk", Build.VERSION.SDK_INT);
+                obj.put("language", java.util.Locale.getDefault().toLanguageTag());
+                obj.put("timezone", java.util.TimeZone.getDefault().getID());
+                obj.put("uptime_minutes", Math.round(android.os.SystemClock.elapsedRealtime() / 60000f));
+
+                ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                if (am != null) {
+                    am.getMemoryInfo(mi);
+                    obj.put("ram_total_mb", Math.round(mi.totalMem / (1024f * 1024f)));
+                    obj.put("ram_free_mb", Math.round(mi.availMem / (1024f * 1024f)));
+                }
+
+                StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+                long totalGb = (stat.getBlockCountLong() * stat.getBlockSizeLong()) / (1024L * 1024L * 1024L);
+                long freeGb = (stat.getAvailableBlocksLong() * stat.getBlockSizeLong()) / (1024L * 1024L * 1024L);
+                obj.put("storage_total_gb", totalGb);
+                obj.put("storage_free_gb", freeGb);
+
+                JSONObject bat = new JSONObject(getBatteryInfo());
+                obj.put("battery_percent", bat.optInt("percent", -1));
+                obj.put("battery_charging", bat.optBoolean("charging", false));
+                obj.put("volume_percent", getVolume());
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"error\":\"" + e.getMessage() + "\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String getNetworkInfo() {
+            try {
+                JSONObject obj = new JSONObject();
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm == null) {
+                    obj.put("connected", false);
+                    obj.put("type", "unknown");
+                    return obj.toString();
+                }
+                Network nw = cm.getActiveNetwork();
+                NetworkCapabilities caps = nw != null ? cm.getNetworkCapabilities(nw) : null;
+                if (caps == null) {
+                    obj.put("connected", false);
+                    obj.put("type", "offline");
+                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    obj.put("connected", true);
+                    obj.put("type", "wifi");
+                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                    obj.put("connected", true);
+                    obj.put("type", "cellular");
+                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                    obj.put("connected", true);
+                    obj.put("type", "ethernet");
+                } else {
+                    obj.put("connected", true);
+                    obj.put("type", "other");
+                }
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"connected\":false,\"type\":\"unknown\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String getInstalledApps() {
+            try {
+                PackageManager pm = getPackageManager();
+                Intent main = new Intent(Intent.ACTION_MAIN, null);
+                main.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> apps = pm.queryIntentActivities(main, 0);
+                JSONArray arr = new JSONArray();
+                for (ResolveInfo ri : apps) {
+                    JSONObject item = new JSONObject();
+                    String pkg = ri.activityInfo.packageName;
+                    item.put("name", String.valueOf(ri.loadLabel(pm)));
+                    item.put("package", pkg);
+                    try {
+                        PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                        item.put("version", pi.versionName == null ? "" : pi.versionName);
+                    } catch (Exception ignored) {
+                    }
+                    arr.put(item);
+                }
+                return arr.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isNotificationAccessEnabled() {
+            try {
+                String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+                return flat != null && flat.contains(getPackageName());
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void openNotificationAccessSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getNotifications(int limit) {
+            try {
+                int cap = Math.max(1, Math.min(80, limit <= 0 ? 30 : limit));
+                SharedPreferences sp = getSharedPreferences(JarvisNotificationListener.PREFS, MODE_PRIVATE);
+                JSONArray all = new JSONArray(sp.getString(JarvisNotificationListener.KEY_LIST, "[]"));
+                JSONArray out = new JSONArray();
+                for (int i = 0; i < all.length() && i < cap; i++) {
+                    out.put(all.get(i));
+                }
+                return out.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+
+        @JavascriptInterface
+        public void clearNotifications() {
+            SharedPreferences sp = getSharedPreferences(JarvisNotificationListener.PREFS, MODE_PRIVATE);
+            sp.edit().putString(JarvisNotificationListener.KEY_LIST, "[]").apply();
+        }
+
+        @JavascriptInterface
+        public String getUpcomingCalendarEvents(int days) {
+            if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+                return "[]";
+            }
+            JSONArray out = new JSONArray();
+            Cursor cursor = null;
+            try {
+                long now = System.currentTimeMillis();
+                long end = now + (long) Math.max(1, Math.min(30, days <= 0 ? 7 : days)) * 86400000L;
+                String[] proj = new String[]{
+                        CalendarContract.Events.TITLE,
+                        CalendarContract.Events.DTSTART,
+                        CalendarContract.Events.EVENT_LOCATION
+                };
+                String sel = CalendarContract.Events.DTSTART + " >= ? AND " + CalendarContract.Events.DTSTART + " <= ?";
+                String[] args = new String[]{String.valueOf(now), String.valueOf(end)};
+                cursor = getContentResolver().query(
+                        CalendarContract.Events.CONTENT_URI,
+                        proj, sel, args,
+                        CalendarContract.Events.DTSTART + " ASC"
+                );
+                if (cursor != null) {
+                    java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm", java.util.Locale.US);
+                    int count = 0;
+                    while (cursor.moveToNext() && count < 25) {
+                        String title = cursor.getString(0);
+                        long dtStart = cursor.getLong(1);
+                        String loc = cursor.getString(2);
+                        if (title == null || title.trim().isEmpty()) continue;
+                        JSONObject item = new JSONObject();
+                        item.put("title", title.trim());
+                        item.put("start", fmt.format(new java.util.Date(dtStart)));
+                        item.put("location", loc == null ? "" : loc.trim());
+                        out.put(item);
+                        count++;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+            return out.toString();
         }
     }
 }

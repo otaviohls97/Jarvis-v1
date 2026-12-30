@@ -141,6 +141,26 @@
             required: ['key', 'value'],
           },
         },
+        {
+          name: 'get_device_info',
+          description: 'Obter informações completas do celular (modelo, Android, RAM, armazenamento, bateria, rede).',
+          parameters: { type: 'OBJECT', properties: {} },
+        },
+        {
+          name: 'get_installed_apps',
+          description: 'Listar os aplicativos instalados no celular.',
+          parameters: { type: 'OBJECT', properties: {} },
+        },
+        {
+          name: 'get_notifications',
+          description: 'Ler as notificações recentes recebidas de outros aplicativos no celular (sem senhas ou OTP).',
+          parameters: { type: 'OBJECT', properties: { limit: { type: 'INTEGER' } } },
+        },
+        {
+          name: 'get_calendar_events',
+          description: 'Consultar os próximos eventos do calendário do celular.',
+          parameters: { type: 'OBJECT', properties: { days: { type: 'INTEGER' } } },
+        },
       ],
     }];
   }
@@ -175,6 +195,22 @@
         return res.ok ? `Memória salva: ${a.key} = ${a.value}` : res.error;
       }
       return 'Módulo de memória indisponível.';
+    }
+    if (name === 'get_device_info') {
+      if (!bridge || !bridge.getDeviceInfo) return 'Informações do dispositivo disponíveis apenas no app Android.';
+      return JSON.stringify({
+        device: JSON.parse(bridge.getDeviceInfo() || '{}'),
+        network: bridge.getNetworkInfo ? JSON.parse(bridge.getNetworkInfo() || '{}') : {},
+      });
+    }
+    if (name === 'get_installed_apps') {
+      return bridge && bridge.getInstalledApps ? bridge.getInstalledApps() : '[]';
+    }
+    if (name === 'get_notifications') {
+      return bridge && bridge.getNotifications ? bridge.getNotifications(parseInt(a.limit || 20, 10)) : '[]';
+    }
+    if (name === 'get_calendar_events') {
+      return bridge && bridge.getUpcomingCalendarEvents ? bridge.getUpcomingCalendarEvents(parseInt(a.days || 7, 10)) : '[]';
     }
     return `Ferramenta desconhecida: ${name}`;
   }

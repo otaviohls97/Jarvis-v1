@@ -1013,11 +1013,63 @@
       el.textContent = 'Falha no download: ' + ev.error;
     } else if (ev.done) {
       const mb = ((ev.size_bytes || 0) / (1024 * 1024)).toFixed(1);
-      el.textContent = `Gemma instalado com sucesso: ${ev.filename} (${mb} MB)!`;
+      const modelLabel = String(ev.filename || 'gemma-local').replace(/\.(gguf|task|bin)$/i, '');
+      if (window.JarvisMobileAgent) {
+        window.JarvisMobileAgent.updateConfig({
+          gemmaEnabled: true,
+          preferLocal: true,
+          gemmaModel: modelLabel,
+          installedModelFile: ev.filename || '',
+          installedModelPath: ev.path || '',
+        });
+      }
+      if ($('pref-gemma-enabled')) $('pref-gemma-enabled').checked = true;
+      if ($('pref-prefer-local')) $('pref-prefer-local').checked = true;
+      if ($('pref-gemma-model')) $('pref-gemma-model').value = modelLabel;
+      if ($('gemma-cfg-status')) {
+        $('gemma-cfg-status').textContent = `Gemma (${modelLabel}) instalado e configurado automaticamente.`;
+      }
+      el.textContent = `Instalado e configurado automaticamente: ${ev.filename} (${mb} MB).`;
     } else if (ev.downloading) {
-      el.textContent = `Baixando modelo Gemma… ${ev.progress || 0}%`;
+      el.textContent = `Baixando e preparando modelo Gemma… ${ev.progress || 0}%`;
     }
   };
+
+  function refreshDeviceContextStatus(showToast) {
+    const el = $('ctx-status');
+    if (!el) return;
+    const bridge = window.JarvisAndroid;
+    if (!bridge || !window.JarvisMobileAgent || !window.JarvisMobileAgent.ingestDeviceContext) {
+      el.textContent = 'Leitura nativa de contexto e notificações de outros apps disponível no APK Android.';
+      return;
+    }
+    const notifOn = bridge.isNotificationAccessEnabled ? bridge.isNotificationAccessEnabled() : false;
+    const res = window.JarvisMobileAgent.ingestDeviceContext();
+    if (res && res.ok) {
+      const bat = res.device && res.device.battery_percent >= 0 ? `${res.device.battery_percent}%` : '?';
+      el.textContent =
+        `Notificações: ${notifOn ? 'ATIVO' : 'desativado'} · ` +
+        `${res.apps_count} apps · ${res.notifications_count} notif. · ${res.calendar_count} eventos · Bateria ${bat}.`;
+      if (showToast && res.added_events > 0) {
+        addMsg('sys', `${res.added_events} nova(s) informação(ões) do celular/outros apps integrada(s) à memória.`);
+      }
+      renderSyncSnapshot();
+    }
+  }
+
+  if ($('ctx-notif-btn')) {
+    $('ctx-notif-btn').onclick = () => {
+      if (window.JarvisAndroid && window.JarvisAndroid.openNotificationAccessSettings) {
+        window.JarvisAndroid.openNotificationAccessSettings();
+      } else if ($('ctx-status')) {
+        $('ctx-status').textContent = 'Disponível apenas no APK Android.';
+      }
+    };
+  }
+  if ($('ctx-sync-btn')) {
+    $('ctx-sync-btn').onclick = () => refreshDeviceContextStatus(true);
+  }
+  refreshDeviceContextStatus(false);
 
   if ($('gemma-dl-btn')) {
     $('gemma-dl-btn').onclick = () => {
