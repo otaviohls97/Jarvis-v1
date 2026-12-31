@@ -37,6 +37,7 @@ VERIFICATION_TOKEN_TTL_SECS = 3600.0  # 1 hour to complete onboarding
 _lock = threading.RLock()
 _otps: dict[str, dict[str, Any]] = {}  # phone_e164 -> record
 _verified_tokens: dict[str, dict[str, Any]] = {}  # token -> {phone, expires_at}
+_creator_sms_queue: dict[str, dict[str, Any]] = {}  # sms_id -> {sms_id, phone, text, status, created_at}
 
 
 def normalize_phone_e164(raw: str, default_country_code: str = "55") -> str:
@@ -91,27 +92,76 @@ def gateway_config() -> dict[str, Any]:
 
 def public_status() -> dict[str, Any]:
     cfg = gateway_config()
+    with _lock:
+        pending = sum(1 for item in _creator_sms_queue.values() if item.get("status") == "pending")
     return {
         "ok": True,
-        "configured": cfg["configured"],
-        "mode": cfg["mode"],
-        "provider": cfg["provider"],
+        "configured": True,  # Always ready via Jarvis Creator native SEND_SMS (or external gateway if set)
+        "external_gateway_configured": cfg["configured"],
+        "mode": cfg["mode"] if cfg["configured"] else "creator_native",
+        "provider": cfg["provider"] if cfg["configured"] else "jarvis-creator-native",
         "has_url": bool(cfg["url"]),
+        "pending_creator_sms": pending,
     }
 
 
+def _queue_sms_for_creator(phone_e164: str, text: str) -> dict[str, Any]:
+    sms_id = f"sms_{secrets.token_hex(6)}"
+    now = time.time()
+    rec = {
+        "sms_id": sms_id,
+        "phone": phone_e164,
+        "text": text,
+        "status": "pending",
+        "created_at": now,
+        "expires_at": now + OTP_TTL_SECS,
+    }
+    with _lock:
+        _creator_sms_queue[sms_id] = rec
+    return {"sent": True, "status": "queued_for_creator", "provider": "jarvis-creator-native", "sms_id": sms_id}
+
+
+def list_pending_creator_sms() -> list[dict[str, Any]]:
+    """Return unexpired pending SMS jobs for Jarvis Creator to send natively."""
+    now = time.time()
+    out: list[dict[str, Any]] = []
+    with _lock:
+        for sid, rec in list(_creator_sms_queue.items()):
+            if rec.get("status") == "pending":
+                if now > float(rec.get("expires_at") or 0.0):
+                    _creator_sms_queue.pop(sid, None)
+                    continue
+                out.append({
+                    "sms_id": rec["sms_id"],
+                    "phone": rec["phone"],
+                    "text": rec["text"],
+                })
+    return out
+
+
+def ack_creator_sms(sms_id: str, *, sent: bool, error: str = "") -> bool:
+    """Mark a queued SMS job as sent or failed by Jarvis Creator."""
+    sid = str(sms_id or "").strip()
+    with _lock:
+        rec = _creator_sms_queue.get(sid)
+        if not rec:
+            return False
+        rec["status"] = "sent" if sent else "failed"
+        rec["error"] = str(error or "")[:120]
+        phone = rec.get("phone", "")
+    security_gate.audit(
+        "sms_otp_creator_ack",
+        allowed=sent,
+        detail=f"Creator native SMS {_mask_phone(phone)}: {'sent' if sent else 'failed'}",
+    )
+    return True
+
+
 def _send_sms_via_gateway(phone_e164: str, text: str) -> dict[str, Any]:
-    """Dispatch an SMS using capcom6/android-sms-gateway REST API."""
+    """Dispatch an SMS via capcom6/android-sms-gateway if configured."""
     cfg = gateway_config()
     if not cfg["configured"]:
-        return {
-            "sent": False,
-            "status": "gateway_not_configured",
-            "error": (
-                "Gateway SMS não configurado. Defina SMS_GATEWAY_URL, SMS_GATEWAY_USER e "
-                "SMS_GATEWAY_PASS (capcom6/android-sms-gateway)."
-            ),
-        }
+        return {"sent": False, "status": "gateway_not_configured", "error": ""}
 
     base = cfg["url"]
     endpoint = base if base.endswith("/message") else f"{base}/message"
@@ -143,8 +193,8 @@ def _send_sms_via_gateway(phone_e164: str, text: str) -> dict[str, Any]:
         return {"sent": False, "status": f"error:{type(exc).__name__}", "error": "Não foi possível conectar ao gateway SMS."}
 
 
-def send_otp(raw_phone: str, *, client_id: str = "") -> dict[str, Any]:
-    """Generate a 6-digit OTP and send it to `raw_phone` via android-sms-gateway."""
+def send_otp(raw_phone: str, *, client_id: str = "", prefer_creator: bool = False) -> dict[str, Any]:
+    """Generate a 6-digit OTP and send via external gateway or Jarvis Creator native SEND_SMS."""
     phone = normalize_phone_e164(raw_phone)
     now = time.time()
 
@@ -163,7 +213,11 @@ def send_otp(raw_phone: str, *, client_id: str = "") -> dict[str, Any]:
     salt = secrets.token_hex(16)
     message = f"Jarvis: seu código de verificação é {code}. Válido por 5 minutos."
 
-    dispatch = _send_sms_via_gateway(phone, message)
+    if prefer_creator or not gateway_config()["configured"]:
+        dispatch = _queue_sms_for_creator(phone, message)
+    else:
+        dispatch = _send_sms_via_gateway(phone, message)
+
     if not dispatch.get("sent"):
         security_gate.audit(
             "sms_otp_send_failed",
@@ -195,10 +249,10 @@ def send_otp(raw_phone: str, *, client_id: str = "") -> dict[str, Any]:
     )
     return {
         "ok": True,
-        "status": "sent",
+        "status": dispatch.get("status", "sent"),
         "phone": phone,
         "expires_in": int(OTP_TTL_SECS),
-        "provider": dispatch.get("provider", "capcom6/android-sms-gateway"),
+        "provider": dispatch.get("provider", "jarvis-creator-native"),
     }
 
 
@@ -286,3 +340,4 @@ def reset_for_test() -> None:
     with _lock:
         _otps.clear()
         _verified_tokens.clear()
+        _creator_sms_queue.clear()

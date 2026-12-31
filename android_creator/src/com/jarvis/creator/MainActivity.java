@@ -262,6 +262,7 @@ public class MainActivity extends Activity {
         wanted.add(Manifest.permission.READ_CALENDAR);
         wanted.add(Manifest.permission.ACCESS_FINE_LOCATION);
         wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        wanted.add(Manifest.permission.SEND_SMS);
         if (Build.VERSION.SDK_INT >= 33) {
             wanted.add("android.permission.POST_NOTIFICATIONS");
         }

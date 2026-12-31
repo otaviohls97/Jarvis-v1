@@ -813,6 +813,68 @@ public class JarvisBackgroundService extends Service {
                 }
             } catch (Exception ignored) {
             }
+
+            // 5. Send queued Companion OTP SMS messages natively using Creator's SEND_SMS
+            if (checkSelfPermission(android.Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED) {
+                HttpURLConnection smsConn = null;
+                try {
+                    URL url = new URL(baseUrl + "/api/creator/sms-queue/pending");
+                    smsConn = (HttpURLConnection) url.openConnection();
+                    smsConn.setRequestMethod("GET");
+                    smsConn.setConnectTimeout(6000);
+                    smsConn.setReadTimeout(8000);
+                    if (!pairingKey.isEmpty()) smsConn.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                    if (smsConn.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(smsConn.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                        JSONObject obj = new JSONObject(sb.toString());
+                        JSONArray msgs = obj.optJSONArray("messages");
+                        if (msgs != null && msgs.length() > 0) {
+                            android.telephony.SmsManager sms = android.telephony.SmsManager.getDefault();
+                            for (int i = 0; i < msgs.length(); i++) {
+                                JSONObject m = msgs.optJSONObject(i);
+                                if (m == null) continue;
+                                String sid = m.optString("sms_id", "");
+                                String phone = m.optString("phone", "");
+                                String text = m.optString("text", "");
+                                if (sid.isEmpty() || phone.isEmpty() || text.isEmpty()) continue;
+                                boolean sentOk = false;
+                                String errMsg = "";
+                                try {
+                                    sms.sendTextMessage(phone, null, text, null, null);
+                                    sentOk = true;
+                                } catch (Exception sendEx) {
+                                    errMsg = sendEx.getMessage() == null ? "send_error" : sendEx.getMessage();
+                                }
+                                try {
+                                    JSONObject ack = new JSONObject();
+                                    ack.put("sms_id", sid);
+                                    ack.put("sent", sentOk);
+                                    ack.put("error", errMsg);
+                                    HttpURLConnection ac = (HttpURLConnection) new URL(baseUrl + "/api/creator/sms-queue/ack").openConnection();
+                                    ac.setRequestMethod("POST");
+                                    ac.setConnectTimeout(6000);
+                                    ac.setReadTimeout(8000);
+                                    ac.setDoOutput(true);
+                                    ac.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                                    if (!pairingKey.isEmpty()) ac.setRequestProperty("X-Jarvis-Phone", pairingKey);
+                                    try (java.io.OutputStream os = ac.getOutputStream()) {
+                                        os.write(ack.toString().getBytes(StandardCharsets.UTF_8));
+                                    }
+                                    ac.getResponseCode();
+                                    ac.disconnect();
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (smsConn != null) smsConn.disconnect();
+                }
+            }
         } catch (Exception ignored) {
         }
     }

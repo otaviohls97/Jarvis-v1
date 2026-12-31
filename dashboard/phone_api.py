@@ -1509,6 +1509,35 @@ def build_phone_router(
         code = 200 if res.get("ok") else (400 if res.get("status") == "invalid_format" else 401)
         return JSONResponse(res, status_code=code)
 
+    @router.get("/api/creator/sms-queue/pending")
+    async def creator_sms_queue_pending_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        from core import sms_otp
+
+        return JSONResponse({"ok": True, "messages": sms_otp.list_pending_creator_sms()})
+
+    @router.post("/api/creator/sms-queue/ack")
+    async def creator_sms_queue_ack_ep(req: Request):
+        if not _phone_auth(req):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if not _origin_ok(req):
+            return JSONResponse({"error": "Origin not allowed"}, status_code=403)
+        body, err = await _parse_json_object(req)
+        if err:
+            return err
+        from core import sms_otp
+
+        sms_id = str(body.get("sms_id") or "").strip()
+        if not sms_id:
+            return JSONResponse({"ok": False, "error": "sms_id is required"}, status_code=400)
+        updated = sms_otp.ack_creator_sms(
+            sms_id,
+            sent=bool(body.get("sent")),
+            error=str(body.get("error") or ""),
+        )
+        return JSONResponse({"ok": updated, "sms_id": sms_id})
+
     @router.post("/api/companion/access-request")
     async def companion_access_request_ep(req: Request):
         if not _phone_auth(req):

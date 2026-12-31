@@ -25,13 +25,27 @@ def test_normalize_phone_e164():
         sms_otp.normalize_phone_e164("123")
 
 
-def test_send_otp_fail_closed_when_gateway_unconfigured(monkeypatch):
+def test_send_otp_queues_for_jarvis_creator_when_no_external_gateway(monkeypatch):
     monkeypatch.delenv("SMS_GATEWAY_URL", raising=False)
     monkeypatch.delenv("SMS_GATEWAY_USER", raising=False)
     monkeypatch.delenv("SMS_GATEWAY_PASS", raising=False)
     res = sms_otp.send_otp("+5511999998888")
-    assert res["ok"] is False
-    assert res["status"] == "gateway_not_configured"
+    assert res["ok"] is True
+    assert res["status"] == "queued_for_creator"
+    assert res["provider"] == "jarvis-creator-native"
+
+    pending = sms_otp.list_pending_creator_sms()
+    assert len(pending) == 1
+    assert pending[0]["phone"] == "+5511999998888"
+    m = re.search(r"\b(\d{6})\b", pending[0]["text"])
+    assert m is not None
+
+    assert sms_otp.ack_creator_sms(pending[0]["sms_id"], sent=True) is True
+    assert sms_otp.list_pending_creator_sms() == []
+
+    ver = sms_otp.verify_otp("+5511999998888", m.group(1))
+    assert ver["ok"] is True
+    assert ver["verified"] is True
 
 
 def test_send_and_verify_otp_via_android_sms_gateway(monkeypatch):
