@@ -328,8 +328,26 @@ def _render_prompt(template: str, values: dict) -> str:
 
 
 def _get_api_key() -> str:
-    with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)["gemini_api_key"]
+    """Return the decrypted Gemini API key from config/api_keys.json."""
+    try:
+        from memory.config_manager import get_gemini_key
+        key = str(get_gemini_key() or "").strip()
+        if key:
+            return key
+    except Exception:
+        pass
+    try:
+        with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
+            raw = str(json.load(f).get("gemini_api_key") or "").strip()
+        if not raw:
+            return ""
+        try:
+            from core import secretstore
+            return str(secretstore.reveal(raw) or "").strip()
+        except Exception:
+            return raw
+    except Exception:
+        return ""
 
 
 def _gemini_usable() -> bool:
@@ -1469,7 +1487,8 @@ class JarvisLive:
 
         # Load customization from config
         try:
-            _cfg = json.loads(open(API_CONFIG_PATH, encoding="utf-8").read())
+            from memory.config_manager import load_api_keys
+            _cfg = load_api_keys()
             self._asst_name = (_cfg.get("assistant_name") or "JARVIS").strip()
             _user_name = (_cfg.get("user_name") or "").strip()
         except Exception:
