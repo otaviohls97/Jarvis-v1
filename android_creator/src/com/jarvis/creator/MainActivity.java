@@ -141,6 +141,19 @@ public class MainActivity extends Activity {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler, android.net.http.SslError error) {
+                try {
+                    String host = Uri.parse(error.getUrl()).getHost();
+                    if (SslHelper.isPrivateLanHost(host)) {
+                        handler.proceed();
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+                handler.cancel();
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame() && !LAUNCHER_URL.equals(request.getUrl().toString())) {
                     Toast.makeText(MainActivity.this,
@@ -777,7 +790,7 @@ public class MainActivity extends Activity {
                 try {
                     String nextUrl = rawUrl;
                     for (int hop = 0; hop < 8; hop++) {
-                        conn = (HttpURLConnection) new URL(nextUrl).openConnection();
+                        conn = SslHelper.openConnection(new URL(nextUrl));
                         conn.setConnectTimeout(15000);
                         conn.setReadTimeout(30000);
                         conn.setInstanceFollowRedirects(false);
@@ -1372,6 +1385,18 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return "{\"ok\":false,\"error\":\"gps_error\"}";
             }
+        }
+
+        @JavascriptInterface
+        public String getServerBaseUrl() {
+            String base = prefs.getString(CreatorSetupActivity.KEY_SERVER_BASE, "").trim();
+            if (!base.isEmpty()) return SslHelper.normalizeServerBase(base);
+            return SslHelper.normalizeServerBase(prefs.getString(KEY_SERVER_URL, ""));
+        }
+
+        @JavascriptInterface
+        public String getPairingKey() {
+            return prefs.getString(CreatorSetupActivity.KEY_PAIRING_KEY, "").trim();
         }
     }
 

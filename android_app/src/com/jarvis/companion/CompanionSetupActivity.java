@@ -412,13 +412,7 @@ public class CompanionSetupActivity extends Activity {
     }
 
     private static String normalizeBase(String raw) {
-        String u = raw == null ? "" : raw.trim();
-        if (u.isEmpty()) return "";
-        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
-        int idx = u.indexOf("/phone");
-        if (idx > 0) u = u.substring(0, idx);
-        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        return u;
+        return SslHelper.normalizeServerBase(raw);
     }
 
     private void sendSmsOtp() {
@@ -444,7 +438,7 @@ public class CompanionSetupActivity extends Activity {
             try {
                 JSONObject reqBody = new JSONObject();
                 reqBody.put("phone", phone);
-                conn = (HttpURLConnection) new URL(baseUrl + "/api/companion/otp/send").openConnection();
+                conn = SslHelper.openConnection(new URL(baseUrl + "/api/companion/otp/send"));
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
@@ -504,7 +498,7 @@ public class CompanionSetupActivity extends Activity {
                 JSONObject reqBody = new JSONObject();
                 reqBody.put("phone", phone);
                 reqBody.put("code", codeStr);
-                conn = (HttpURLConnection) new URL(baseUrl + "/api/companion/otp/verify").openConnection();
+                conn = SslHelper.openConnection(new URL(baseUrl + "/api/companion/otp/verify"));
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);
@@ -616,7 +610,7 @@ public class CompanionSetupActivity extends Activity {
             boolean ok = false;
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(baseUrl + "/api/companion/access-request").openConnection();
+                conn = SslHelper.openConnection(new URL(baseUrl + "/api/companion/access-request"));
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);

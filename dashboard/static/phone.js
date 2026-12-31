@@ -115,10 +115,32 @@
     return Object.assign(base, extra || {});
   }
 
+  function getServerBase() {
+    let base = '';
+    try {
+      if (window.JarvisAndroid && typeof window.JarvisAndroid.getServerBaseUrl === 'function') {
+        base = String(window.JarvisAndroid.getServerBaseUrl() || '').trim();
+      }
+    } catch (_) {}
+    if (!base) {
+      try { base = String(localStorage.getItem('jarvis_server_base_url') || '').trim(); } catch (_) {}
+    }
+    return base.replace(/\/+$/, '');
+  }
+
+  function resolveApiUrl(path) {
+    if (!path || /^https?:\/\//i.test(path)) return path;
+    const base = getServerBase();
+    if (window.location.protocol === 'file:' && base) {
+      return base + path;
+    }
+    return path;
+  }
+
   async function api(path, opts) {
     const o = Object.assign({}, opts || {});
     o.headers = headers(o.headers);
-    const res = await fetch(path, o);
+    const res = await fetch(resolveApiUrl(path), o);
     if (res.status === 401) {
       setStatus('error', 'REVOGADO');
       showPair('Chave inválida ou revogada pelo PC. Conecte novamente.');
@@ -142,8 +164,16 @@
   function connectWS() {
     if (!phoneKey) return;
     disconnectWS();
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = proto + '//' + window.location.host + '/ws?phone_key=' + encodeURIComponent(phoneKey);
+    let url = '';
+    const base = getServerBase();
+    if (window.location.protocol === 'file:' && base) {
+      url = base.replace(/^http/i, 'ws') + '/ws?phone_key=' + encodeURIComponent(phoneKey);
+    } else if (window.location.host) {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url = proto + '//' + window.location.host + '/ws?phone_key=' + encodeURIComponent(phoneKey);
+    } else {
+      return;
+    }
     try {
       const sock = new WebSocket(url);
       ws = sock;
@@ -1648,6 +1678,15 @@
     localStorage.setItem(KEY_STORAGE, phoneKey);
   } else {
     phoneKey = (localStorage.getItem(KEY_STORAGE) || '').trim();
+    if (!phoneKey && window.JarvisAndroid && typeof window.JarvisAndroid.getPairingKey === 'function') {
+      try {
+        const nativeKey = String(window.JarvisAndroid.getPairingKey() || '').trim();
+        if (nativeKey) {
+          phoneKey = nativeKey;
+          localStorage.setItem(KEY_STORAGE, phoneKey);
+        }
+      } catch (_) {}
+    }
   }
   if (phoneKey || geminiKey) showApp();
   else showPair('');

@@ -179,7 +179,7 @@ public class FingerprintConfirmActivity extends Activity {
                 body.put("signature_b64", signatureB64);
 
                 URL url = new URL(baseUrl + "/api/creator/verify-fingerprint/respond");
-                conn = (HttpURLConnection) url.openConnection();
+                conn = SslHelper.openConnection(url);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);

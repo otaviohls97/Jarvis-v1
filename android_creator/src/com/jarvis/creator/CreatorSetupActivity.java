@@ -413,15 +413,7 @@ public class CreatorSetupActivity extends Activity {
     }
 
     private static String normalizeBaseUrl(String raw) {
-        String u = raw == null ? "" : raw.trim();
-        if (u.isEmpty()) return "";
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-            u = "https://" + u;
-        }
-        int phoneIdx = u.indexOf("/phone");
-        if (phoneIdx > 0) u = u.substring(0, phoneIdx);
-        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        return u;
+        return SslHelper.normalizeServerBase(raw);
     }
 
     private void completeOnboarding() {
@@ -511,7 +503,7 @@ public class CreatorSetupActivity extends Activity {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(baseUrl + "/api/creator/bind");
-            conn = (HttpURLConnection) url.openConnection();
+            conn = SslHelper.openConnection(url);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);

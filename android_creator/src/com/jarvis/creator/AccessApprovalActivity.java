@@ -207,7 +207,7 @@ public class AccessApprovalActivity extends Activity {
                 body.put("signature_b64", sigB64);
 
                 URL url = new URL(baseUrl + "/api/creator/access-requests/respond");
-                conn = (HttpURLConnection) url.openConnection();
+                conn = SslHelper.openConnection(url);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(12000);

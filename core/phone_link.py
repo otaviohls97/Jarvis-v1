@@ -154,9 +154,12 @@ def phone_origin_allowed(
     host: str | None,
     *,
     relayed: bool = False,
+    has_phone_key: bool = False,
 ) -> bool:
     """Check whether a browser Origin matches this PC's own address or tunnel."""
     if not origin:
+        return True
+    if origin in ("null", "file://") and has_phone_key:
         return True
     try:
         parsed = urlsplit(origin)

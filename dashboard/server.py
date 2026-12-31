@@ -791,6 +791,18 @@ class DashboardServer:
             """The client address a throttle counts against."""
             return (getattr(getattr(req, "client", None), "host", "") or "unknown")
 
+        try:
+            from fastapi.middleware.cors import CORSMiddleware
+            app.add_middleware(
+                CORSMiddleware,
+                allow_origins=["*"],
+                allow_credentials=False,
+                allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+                allow_headers=["Content-Type", "Authorization", "X-Jarvis-Phone", "X-Jarvis-Session", "X-Jarvis-Device"],
+            )
+        except Exception:
+            pass
+
         from dashboard.phone_api import build_phone_router
         app.include_router(build_phone_router(
             self,

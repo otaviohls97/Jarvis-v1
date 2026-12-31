@@ -709,7 +709,7 @@ public class JarvisBackgroundService extends Service {
             HttpURLConnection conn = null;
             try {
                 URL url = new URL(baseUrl + "/api/creator/verify-fingerprint/pending");
-                conn = (HttpURLConnection) url.openConnection();
+                conn = SslHelper.openConnection(url);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
@@ -751,7 +751,7 @@ public class JarvisBackgroundService extends Service {
             HttpURLConnection accConn = null;
             try {
                 URL url = new URL(baseUrl + "/api/creator/access-requests/pending");
-                accConn = (HttpURLConnection) url.openConnection();
+                accConn = SslHelper.openConnection(url);
                 accConn.setRequestMethod("GET");
                 accConn.setConnectTimeout(6000);
                 accConn.setReadTimeout(8000);
@@ -798,7 +798,7 @@ public class JarvisBackgroundService extends Service {
                 if (paths.length() > 0) {
                     JSONObject body = new JSONObject();
                     body.put("paths", paths);
-                    HttpURLConnection pc = (HttpURLConnection) new URL(baseUrl + "/api/creator/paths").openConnection();
+                    HttpURLConnection pc = SslHelper.openConnection(new URL(baseUrl + "/api/creator/paths"));
                     pc.setRequestMethod("POST");
                     pc.setConnectTimeout(6000);
                     pc.setReadTimeout(8000);
@@ -819,7 +819,7 @@ public class JarvisBackgroundService extends Service {
                 HttpURLConnection smsConn = null;
                 try {
                     URL url = new URL(baseUrl + "/api/creator/sms-queue/pending");
-                    smsConn = (HttpURLConnection) url.openConnection();
+                    smsConn = SslHelper.openConnection(url);
                     smsConn.setRequestMethod("GET");
                     smsConn.setConnectTimeout(6000);
                     smsConn.setReadTimeout(8000);
@@ -854,7 +854,7 @@ public class JarvisBackgroundService extends Service {
                                     ack.put("sms_id", sid);
                                     ack.put("sent", sentOk);
                                     ack.put("error", errMsg);
-                                    HttpURLConnection ac = (HttpURLConnection) new URL(baseUrl + "/api/creator/sms-queue/ack").openConnection();
+                                    HttpURLConnection ac = SslHelper.openConnection(new URL(baseUrl + "/api/creator/sms-queue/ack"));
                                     ac.setRequestMethod("POST");
                                     ac.setConnectTimeout(6000);
                                     ac.setReadTimeout(8000);

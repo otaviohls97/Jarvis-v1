@@ -210,6 +210,7 @@ def build_phone_router(
             req.headers.get("origin"),
             req.headers.get("host"),
             relayed=not phone_link.is_local(req.headers),
+            has_phone_key=bool(req.headers.get(phone_link.HEADER, "").strip()),
         )
 
     async def _enqueue(text: str) -> None:
