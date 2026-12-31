@@ -54,7 +54,14 @@ echo "[4/6] Converting bytecode to DEX with d8..."
 
 echo "[5/6] Packaging and aligning APK..."
 (cd "$WORK/apk" && zip -q -u base.apk classes.dex)
-"$ZIPALIGN" -f 4 "$WORK/apk/base.apk" "$WORK/apk/aligned.apk"
+LLAMA_SO="${LLAMA_SO:-/home/antigravity/llama_android_build/libjarvis_llama.so}"
+if [ -f "$LLAMA_SO" ]; then
+  echo "    Bundling native llama.cpp engine: $LLAMA_SO"
+  mkdir -p "$WORK/apk/lib/arm64-v8a"
+  cp "$LLAMA_SO" "$WORK/apk/lib/arm64-v8a/libjarvis_llama.so"
+  (cd "$WORK/apk" && zip -q -0 -u base.apk lib/arm64-v8a/libjarvis_llama.so)
+fi
+"$ZIPALIGN" -f -p 4 "$WORK/apk/base.apk" "$WORK/apk/aligned.apk"
 
 KEYSTORE="$WORK/debug.keystore"
 keytool -genkeypair -noprompt \

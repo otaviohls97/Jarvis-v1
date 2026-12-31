@@ -176,11 +176,45 @@
     return lines.join('\n');
   }
 
+  function callNativeGemma(systemPrompt, userPrompt) {
+    return new Promise((resolve) => {
+      if (!window.JarvisAndroid || typeof window.JarvisAndroid.askNativeGemma !== 'function') {
+        return resolve(null);
+      }
+      try {
+        if (typeof window.JarvisAndroid.isNativeGemmaAvailable === 'function'
+            && !window.JarvisAndroid.isNativeGemmaAvailable()) {
+          return resolve(null);
+        }
+        const cbName = '__jarvisGemmaCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+        const timeout = setTimeout(() => {
+          try { delete window[cbName]; } catch (_) {}
+          resolve(null);
+        }, 90000);
+        window[cbName] = (res) => {
+          clearTimeout(timeout);
+          try { delete window[cbName]; } catch (_) {}
+          if (res && res.ok && res.text) resolve(String(res.text).trim());
+          else resolve(null);
+        };
+        window.JarvisAndroid.askNativeGemma(String(systemPrompt || ''), String(userPrompt || ''), cbName);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
   async function callLocalGemma(prompt) {
-    if (!cfg.gemmaEnabled || !cfg.gemmaUrl) return null;
+    if (!cfg.gemmaEnabled) return null;
+    const ctx = buildLocalContext();
+
+    // 0. Embedded native llama.cpp (runs .gguf directly inside the Android APK!)
+    const nativeReply = await callNativeGemma(ctx, prompt);
+    if (nativeReply) return nativeReply;
+
+    if (!cfg.gemmaUrl) return null;
     const base = cfg.gemmaUrl.replace(/\/+$/, '');
     const model = cfg.gemmaModel || 'gemma3:4b';
-    const ctx = buildLocalContext();
 
     // 1. Ollama /api/generate
     const ctrl1 = new AbortController();

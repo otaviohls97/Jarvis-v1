@@ -722,7 +722,95 @@ public class MainActivity extends Activity {
                 }
             }
             gemmaProgress = 0;
+            try {
+                if (NativeLlama.isAvailable()) NativeLlama.nativeUnload();
+            } catch (Throwable ignored) {}
             return "Modelo Gemma local removido.";
+        }
+
+        @JavascriptInterface
+        public boolean isNativeGemmaAvailable() {
+            return NativeLlama.isAvailable();
+        }
+
+        @JavascriptInterface
+        public String getNativeGemmaStatus() {
+            try {
+                File f = findInstalledGemmaModel();
+                JSONObject obj = new JSONObject();
+                obj.put("available", NativeLlama.isAvailable());
+                obj.put("loaded", NativeLlama.isAvailable() && NativeLlama.nativeIsLoaded());
+                obj.put("loaded_path", NativeLlama.isAvailable() ? NativeLlama.nativeGetModelPath() : "");
+                obj.put("installed", f != null);
+                obj.put("path", f != null ? f.getAbsolutePath() : "");
+                return obj.toString();
+            } catch (Throwable e) {
+                return "{\"available\":false,\"loaded\":false,\"installed\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void loadNativeGemma(final String modelPath, final String callbackName) {
+            new Thread(() -> {
+                boolean ok = false;
+                String err = "";
+                try {
+                    if (!NativeLlama.isAvailable()) {
+                        err = "Motor nativo llama.cpp não disponível nesta arquitetura.";
+                    } else {
+                        String path = (modelPath != null && !modelPath.trim().isEmpty())
+                                ? modelPath.trim()
+                                : (findInstalledGemmaModel() != null ? findInstalledGemmaModel().getAbsolutePath() : "");
+                        if (path.isEmpty()) {
+                            err = "Nenhum arquivo .gguf do Gemma instalado ainda.";
+                        } else {
+                            int threads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() - 1));
+                            ok = NativeLlama.nativeLoadModel(path, 2048, threads);
+                            if (!ok) err = "Falha ao carregar o modelo GGUF na memória.";
+                        }
+                    }
+                } catch (Throwable t) {
+                    err = t.getMessage() == null ? "native_load_error" : t.getMessage();
+                }
+                emitVoiceResult(callbackName, ok, ok ? "loaded" : "", err);
+            }, "jarvis-llama-load").start();
+        }
+
+        @JavascriptInterface
+        public void askNativeGemma(final String systemPrompt, final String userPrompt, final String callbackName) {
+            new Thread(() -> {
+                boolean ok = false;
+                String reply = "";
+                String err = "";
+                try {
+                    if (!NativeLlama.isAvailable()) {
+                        err = "Motor nativo llama.cpp indisponível.";
+                    } else {
+                        if (!NativeLlama.nativeIsLoaded()) {
+                            File f = findInstalledGemmaModel();
+                            if (f == null) {
+                                err = "Arquivo .gguf do Gemma ainda não foi baixado.";
+                            } else {
+                                int threads = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() - 1));
+                                NativeLlama.nativeLoadModel(f.getAbsolutePath(), 2048, threads);
+                            }
+                        }
+                        if (NativeLlama.nativeIsLoaded()) {
+                            reply = NativeLlama.nativeGenerate(
+                                    systemPrompt == null ? "" : systemPrompt,
+                                    userPrompt == null ? "" : userPrompt,
+                                    220,
+                                    0.4f
+                            );
+                            ok = reply != null && !reply.trim().isEmpty();
+                            if (!ok) err = "Resposta vazia do Gemma local.";
+                        }
+                    }
+                } catch (Throwable t) {
+                    err = t.getMessage() == null ? "native_infer_error" : t.getMessage();
+                }
+                emitVoiceResult(callbackName, ok, reply, err);
+            }, "jarvis-llama-infer").start();
         }
 
         @JavascriptInterface
